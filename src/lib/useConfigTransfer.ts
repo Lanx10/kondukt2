@@ -1,9 +1,12 @@
 import { useCallback, useState } from 'react';
 import type { MunicipalityRowRecord, TerminalRowRecord } from '../data/schema';
 import {
+  fetchAllTerminals,
   importMunicipalities,
   importStops,
   municipalityKey,
+  saveKmPost,
+  saveRouteCoverage,
 } from '../data/tripTicketsStore';
 import { readTransferFile, transferFileName, writeTransferFile } from './transferFile';
 import {
@@ -64,14 +67,16 @@ export function useConfigTransfer(input: {
   /** This registry's live municipalities, and the live stops it exports. */
   municipalities: MunicipalityRowRecord[];
   stops: TerminalRowRecord[];
+  extra?: Parameters<TransferRegistry['build']>[3];
+  allTerminals?: TerminalRowRecord[];
 }) {
-  const { registry, municipalities, stops } = input;
+  const { registry, municipalities, stops, extra, allTerminals } = input;
   const [transfer, setTransfer] = useState<TransferUiState>(INITIAL);
 
   /** Writes the device's whole registry to a dated PDF. Offline. */
   const exportNow = useCallback(async () => {
     setTransfer((current) => ({ ...current, busy: 'export', issues: [] }));
-    const file = registry.build(municipalities, stops, Date.now());
+    const file = registry.build(municipalities, stops, Date.now(), extra);
     const result = await writeTransferFile(transferFileName(registry.kind, new Date()), file);
     const counts = transferFileCounts(file);
     setTransfer((current) => ({
@@ -83,7 +88,7 @@ export function useConfigTransfer(input: {
           ? `Exported ${transferCountLine(counts.municipalities, counts.stops, registry.kind)}.`
           : result.message,
     }));
-  }, [registry, municipalities, stops]);
+  }, [registry, municipalities, stops, extra]);
 
   /**
    * Reads a picked file, validates it, then writes what it accepts.
@@ -156,6 +161,11 @@ export function useConfigTransfer(input: {
       }
     }
 
+    // Resolve parent terminals by name among TERMINAL rows (existing or just-imported parents are places' terminals).
+    const allNow = allTerminals ?? stops;
+    const parentIdByName = new Map<string, number>();
+    for (const r of allNow) if (r.kind === 'TERMINAL') parentIdByName.set(r.name.toLowerCase(), r.id);
+
     const writtenStops = await importStops(
       parsed.stops.map((stop) => ({
         // The composed column is rebuilt the way the editor composes it: the
@@ -170,9 +180,56 @@ export function useConfigTransfer(input: {
           stop.municipalityName === null
             ? null
             : (municipalityIdByName.get(stop.municipalityName.toLowerCase()) ?? null),
+        parent_terminal_id:
+          stop.parentTerminalName == null
+            ? null
+            : (parentIdByName.get(stop.parentTerminalName.toLowerCase()) ?? null),
       })),
       registry.storeKind,
     );
+
+    // Import KM posts + route coverages (v2 files). Resolved by place name.
+    if (registry.kind === 'barangay-config' && (parsed.kmPosts.length > 0 || parsed.routeCoverages.length > 0)) {
+      try {
+        const fresh = await fetchAllTerminals('BARANGAY');
+        const placeByKey = new Map<string, TerminalRowRecord>();
+        for (const r of fresh) {
+          const muni = r.municipality_id === null ? '' : (municipalities.find((m) => m.id === r.municipality_id)?.name ?? '');
+          placeByKey.set(`${r.name.toLowerCase()}|${muni.toLowerCase()}`, r);
+          placeByKey.set(`${r.name.toLowerCase()}|`, r);
+        }
+        const postIdByPlaceLabel = new Map<string, number>();
+        for (const post of parsed.kmPosts) {
+          const place = placeByKey.get(`${post.placeName.toLowerCase()}, ${(post.placeMunicipality ?? '').toLowerCase()}`) ?? placeByKey.get(`${post.placeName.toLowerCase()}|${(post.placeMunicipality ?? '').toLowerCase()}`);
+          const target = place ?? fresh.find((r) => r.name.toLowerCase().includes(post.placeName.toLowerCase()));
+          if (!target) continue;
+          const saved = await saveKmPost({ id: null, place_id: target.id, label: post.label, km_marker: post.km_marker, is_primary: post.is_primary === 1, is_active: post.is_active });
+          if (saved.kind === 'saved') postIdByPlaceLabel.set(`${target.id}|${post.label.toLowerCase()}`, saved.id);
+        }
+        const freshTerms = await fetchAllTerminals('TERMINAL');
+        const termByName = new Map(freshTerms.map((r) => [r.name.toLowerCase(), r.id]));
+        for (const route of parsed.routeCoverages) {
+          const originId = termByName.get(route.originTerminal.toLowerCase());
+          const destId = termByName.get(route.destinationTerminal.toLowerCase());
+          if (originId === undefined || destId === undefined) continue;
+          const placeIds = route.places.flatMap((name) => {
+            const hit = fresh.find((r) => r.name.toLowerCase() === name.toLowerCase());
+            return hit ? [hit.id] : [];
+          });
+          const postIds = route.kmPosts.flatMap((kp) => {
+            const place = fresh.find((r) => r.name.toLowerCase() === kp.placeName.toLowerCase());
+            if (!place) return [];
+            const id = postIdByPlaceLabel.get(`${place.id}|${kp.label.toLowerCase()}`);
+            return id === undefined ? [] : [id];
+          });
+          await saveRouteCoverage({
+            id: null, name: route.name, route_type: route.route_type as never,
+            origin_terminal_id: originId, destination_terminal_id: destId,
+            is_active: route.is_active, place_ids: placeIds, km_post_ids: postIds,
+          });
+        }
+      } catch { /* posts/routes are best-effort extras on top of stops */ }
+    }
 
     const issues: TransferIssue[] = [
       ...parsed.issues,

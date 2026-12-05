@@ -13,12 +13,14 @@ import {
   fetchActiveTerminals,
   fetchAllMunicipalities,
   fetchNextTripNumber,
+  fetchRouteCoverages,
   fetchTripBoard,
   startTrip,
   subscribeToTrips,
 } from '../data/tripTicketsStore';
 import { fetchFareConfiguration } from '../data/fareStore';
-import type { MunicipalityRowRecord, TerminalRowRecord } from '../data/schema';
+import type { MunicipalityRowRecord, RouteCoverageRowRecord, TerminalRowRecord } from '../data/schema';
+import { routesForTerminalPair, routeTypeLabel } from '../lib/routeCoverageState';
 import {
   estimateNote,
   filterTerminals,
@@ -47,12 +49,13 @@ type LoadState =
       terminals: TerminalRowRecord[];
       municipalities: MunicipalityRowRecord[];
       hasActiveTrip: boolean;
+      routeCoverages: RouteCoverageRowRecord[];
       rules: FareRules | null;
       nextNumber: string;
     };
 
 /** The reference's five overlays, one at a time. */
-type SheetKind = 'origin' | 'destination' | 'rules' | 'started' | 'back';
+type SheetKind = 'origin' | 'destination' | 'coverage' | 'rules' | 'started' | 'back';
 
 type StartedTrip = {
   number: string;
@@ -98,6 +101,7 @@ export function AddTripScreen({
   const [origin, setOrigin] = useState<TerminalRowRecord | null>(null);
   const [destination, setDestination] = useState<TerminalRowRecord | null>(null);
   const [usesSctex, setUsesSctex] = useState(false);
+  const [routeCoverage, setRouteCoverage] = useState<RouteCoverageRowRecord | null>(null);
   const [starting, setStarting] = useState(false);
   // Kept separate from the route refusal: a refusal means the form is not
   // committable; an error means the write failed. Merging them would make the
@@ -114,10 +118,11 @@ export function AddTripScreen({
         fetchActiveTerminals(),
         fetchAllMunicipalities(),
         fetchTripBoard(),
+        fetchRouteCoverages(),
         fetchFareConfiguration(),
         fetchNextTripNumber(),
       ])
-        .then(([terminals, municipalities, board, fares, nextNumber]) => {
+        .then(([terminals, municipalities, board, coverages, fares, nextNumber]) => {
           if (cancelled) return;
           setLoad({
             kind: 'ready',
@@ -128,6 +133,7 @@ export function AddTripScreen({
             // If a trip began while this screen was open, the option to start
             // disappears without a refresh — the store repaints.
             hasActiveTrip: board.active !== null,
+            routeCoverages: coverages,
             // The fare row is created with the schema and filled by Fare
             // settings; a device that never opened them has no rate, which is
             // the reference's `nofares` branch rather than an error.
@@ -156,6 +162,7 @@ export function AddTripScreen({
   const municipalities = ready?.municipalities ?? [];
   const rules = ready?.rules ?? null;
   const hasActiveTrip = ready?.hasActiveTrip ?? false;
+  const routeCoverages = ready?.routeCoverages ?? [];
   const nextNumber = ready?.nextNumber ?? '';
   const roadLabel = usesSctex ? 'SCTEX' : 'Ordinary';
 
@@ -240,6 +247,7 @@ export function AddTripScreen({
   const clear = () => {
     setOrigin(null);
     setDestination(null);
+    setRouteCoverage(null);
     setWriteError(null);
   };
 
@@ -247,6 +255,7 @@ export function AddTripScreen({
     if (!origin || !destination) return;
     setOrigin(destination);
     setDestination(origin);
+    setRouteCoverage(null);
     setWriteError(null);
   };
 
@@ -262,6 +271,7 @@ export function AddTripScreen({
       destinationTerminalId: destination.id,
       usesSctex,
       startedAt: pressedAt,
+      routeCoverageId: routeCoverage?.id ?? null,
     }).then((result) => {
       setStarting(false);
       if (result.kind === 'started') {
@@ -434,6 +444,13 @@ export function AddTripScreen({
               placeholder="Choose where the bus is going"
               value={destinationLabel}
               onPress={() => setSheet('destination')}
+            />
+            <TerminalField
+              testID="at-coverage"
+              label="ROUTE COVERAGE (OPTIONAL)"
+              placeholder="None"
+              value={routeCoverage ? `${routeCoverage.name} · ${routeTypeLabel(routeCoverage.route_type)}` : null}
+              onPress={() => setSheet('coverage')}
             />
           </GlassCard>
         ) : null}
@@ -610,6 +627,49 @@ export function AddTripScreen({
             closeSheet();
           }}
         />
+      ) : null}
+
+      {sheet === 'coverage' ? (
+        <Sheet
+          kind="trip-coverage"
+          title="Route coverage"
+          subtitle="Optional tag for this trip. Pricing is unchanged."
+          onClose={closeSheet}
+          closeTestID="at-cov-close"
+          fill
+        >
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.pickerList}>
+            <Pressable
+              testID="at-cov-none"
+              onPress={() => { setRouteCoverage(null); closeSheet(); }}
+              accessibilityRole="button"
+              accessibilityLabel={routeCoverage === null ? 'No route coverage, currently applied' : 'No route coverage'}
+              accessibilityState={{ selected: routeCoverage === null }}
+              style={({ pressed }) => [styles.pickerRow, routeCoverage === null && styles.pickerRowSelected, pressed && styles.pressed]}
+            >
+              <Text style={styles.pickerRowName}>None</Text>
+            </Pressable>
+            {routesForTerminalPair(routeCoverages, origin?.id ?? -1, destination?.id ?? -1).map((r) => {
+              const current = r.id === routeCoverage?.id;
+              return (
+                <Pressable
+                  key={r.id}
+                  testID={`at-cov-${r.id}`}
+                  onPress={() => { setRouteCoverage(r); closeSheet(); }}
+                  accessibilityRole="button"
+                  accessibilityLabel={current ? `${r.name}, ${routeTypeLabel(r.route_type)}, currently applied` : `${r.name}, ${routeTypeLabel(r.route_type)}`}
+                  accessibilityState={{ selected: current }}
+                  style={({ pressed }) => [styles.pickerRow, current && styles.pickerRowSelected, pressed && styles.pressed]}
+                >
+                  <View style={styles.pickerRowBody}>
+                    <Text numberOfLines={1} style={[styles.pickerRowName, current && styles.pickerRowName]}>{r.name}</Text>
+                    <Text style={styles.pickerRowSub}>{routeTypeLabel(r.route_type)}</Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </Sheet>
       ) : null}
 
       {sheet === 'rules' ? (

@@ -30,7 +30,7 @@
  */
 
 /** The version a database carries once it matches the schema below exactly. */
-export const SEEDED_VERSION = 'v6';
+export const SEEDED_VERSION = 'v7';
 
 /**
  * The tables, in creation order: `municipalities` before `terminals`, because
@@ -49,7 +49,10 @@ export const TRIPS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS trips (
   ended_at INTEGER,
   distance_km_milli INTEGER NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'COMPLETED')),
-  uses_sctex INTEGER NOT NULL DEFAULT 0
+  uses_sctex INTEGER NOT NULL DEFAULT 0,
+  route_coverage_id INTEGER REFERENCES route_coverages(id),
+  route_name_snapshot TEXT,
+  route_type_snapshot TEXT
 )`;
 
 export const PASSENGER_TRANSACTIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS passenger_transactions (
@@ -86,8 +89,45 @@ export const TERMINALS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS terminals (
   km_marker INTEGER NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 1,
   municipality_id INTEGER REFERENCES municipalities(id),
-  kind TEXT NOT NULL DEFAULT 'BARANGAY'
+  kind TEXT NOT NULL DEFAULT 'BARANGAY',
+  parent_terminal_id INTEGER REFERENCES terminals(id)
 )`;
+
+export const PLACE_KM_POSTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS place_km_posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  place_id INTEGER NOT NULL REFERENCES terminals(id),
+  label TEXT NOT NULL,
+  km_marker INTEGER NOT NULL CHECK (km_marker >= 0),
+  is_active INTEGER NOT NULL DEFAULT 1,
+  is_primary INTEGER NOT NULL DEFAULT 0
+)`;
+export const PLACE_KM_POSTS_INDEX_SQL = `CREATE UNIQUE INDEX IF NOT EXISTS idx_place_km_posts_one_primary
+  ON place_km_posts (place_id) WHERE is_primary = 1 AND is_active = 1`;
+
+export const ROUTE_COVERAGES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS route_coverages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  route_type TEXT NOT NULL CHECK (route_type IN ('INNER_CITIES','EXPRESS','POINT_TO_POINT')),
+  origin_terminal_id INTEGER NOT NULL REFERENCES terminals(id),
+  destination_terminal_id INTEGER NOT NULL REFERENCES terminals(id),
+  is_active INTEGER NOT NULL DEFAULT 1
+)`;
+export const ROUTE_COVERAGE_PLACES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS route_coverage_places (
+  route_coverage_id INTEGER NOT NULL REFERENCES route_coverages(id),
+  place_id INTEGER NOT NULL REFERENCES terminals(id),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (route_coverage_id, place_id)
+)`;
+export const ROUTE_COVERAGE_PLACES_INDEX_SQL = `CREATE INDEX IF NOT EXISTS idx_route_coverage_places_place
+  ON route_coverage_places (place_id, route_coverage_id)`;
+export const ROUTE_COVERAGE_KM_POSTS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS route_coverage_km_posts (
+  route_coverage_id INTEGER NOT NULL REFERENCES route_coverages(id),
+  km_post_id INTEGER NOT NULL REFERENCES place_km_posts(id),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (route_coverage_id, km_post_id)
+)`;
+export const ROUTE_COVERAGE_KM_POSTS_INDEX_SQL = `CREATE INDEX IF NOT EXISTS idx_route_coverage_km_posts_post
+  ON route_coverage_km_posts (km_post_id, route_coverage_id)`;
 
 /**
  * The fare configuration tables.
@@ -126,12 +166,19 @@ export const SCTEX_CONFIGURATION_TABLE_SQL = `CREATE TABLE IF NOT EXISTS sctex_f
 
 /** Every statement the first launch runs, in order, as one SQL string. */
 export const BOOTSTRAP_SQL = [
+  ROUTE_COVERAGES_TABLE_SQL,
   TRIPS_TABLE_SQL,
   PASSENGER_TRANSACTIONS_TABLE_SQL,
   PASSENGER_TRANSACTIONS_INDEX_SQL,
   META_TABLE_SQL,
   MUNICIPALITIES_TABLE_SQL,
   TERMINALS_TABLE_SQL,
+  PLACE_KM_POSTS_TABLE_SQL,
+  PLACE_KM_POSTS_INDEX_SQL,
+  ROUTE_COVERAGE_PLACES_TABLE_SQL,
+  ROUTE_COVERAGE_PLACES_INDEX_SQL,
+  ROUTE_COVERAGE_KM_POSTS_TABLE_SQL,
+  ROUTE_COVERAGE_KM_POSTS_INDEX_SQL,
   FARE_CONFIGURATION_TABLE_SQL,
   SCTEX_CONFIGURATION_TABLE_SQL,
 ].join(';\n');
@@ -139,7 +186,11 @@ export const BOOTSTRAP_SQL = [
 /** The tables a rebuild-from-scratch drops before recreating them. */
 export const REBUILT_TABLES = [
   'passenger_transactions',
+  'route_coverage_km_posts',
+  'route_coverage_places',
   'trips',
+  'route_coverages',
+  'place_km_posts',
   'meta',
   'terminals',
   'municipalities',
@@ -190,7 +241,7 @@ export function upgradeStatements(input: {
 }): string[] {
   const { seeded, columns } = input;
   if (seeded === SEEDED_VERSION) return [];
-  if (seeded !== 'v3' && seeded !== 'v4' && seeded !== 'v5') return [];
+  if (seeded !== 'v3' && seeded !== 'v4' && seeded !== 'v5' && seeded !== 'v6') return [];
 
   const statements: string[] = [];
   if (seeded === 'v3') {
@@ -236,6 +287,31 @@ export function upgradeStatements(input: {
     columns.terminals,
   );
   if (kind) statements.push(kind);
+  // v7: Terminal → Places → KM Posts + named route coverages. Additive only;
+  // existing rows keep NULL parent / NULL route link. No backfill of posts or
+  // routes — owner creates them through the coverage UI.
+  statements.push(ROUTE_COVERAGES_TABLE_SQL);
+  const parent = addColumnStatement(
+    'terminals',
+    'parent_terminal_id',
+    'INTEGER REFERENCES terminals(id)',
+    columns.terminals,
+  );
+  if (parent) statements.push(parent);
+  for (const col of ['route_coverage_id', 'route_name_snapshot', 'route_type_snapshot'] as const) {
+    const def =
+      col === 'route_coverage_id' ? 'INTEGER REFERENCES route_coverages(id)' : 'TEXT';
+    const stmt = addColumnStatement('trips', col, def, columns.trips);
+    if (stmt) statements.push(stmt);
+  }
+  statements.push(
+    PLACE_KM_POSTS_TABLE_SQL,
+    PLACE_KM_POSTS_INDEX_SQL,
+    ROUTE_COVERAGE_PLACES_TABLE_SQL,
+    ROUTE_COVERAGE_PLACES_INDEX_SQL,
+    ROUTE_COVERAGE_KM_POSTS_TABLE_SQL,
+    ROUTE_COVERAGE_KM_POSTS_INDEX_SQL,
+  );
   statements.push(markSeededStatement());
   return statements;
 }

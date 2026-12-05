@@ -100,7 +100,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
   const columns = { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals') };
   const plan = upgradeStatements({ seeded: 'v4', columns });
   check('no ALTER for a column that is already there', plan.some((s) => /ALTER TABLE trips/.test(s)), false);
-  check('the plan only restamps the version', plan.length, 1);
+  check('the plan restamps plus the v7 tables', plan.length, 8);
   checkDoesNotThrow('the plan runs on a v4-stamped database', () => runAll(db, plan));
   check(
     'and the database then reads as current',
@@ -216,7 +216,8 @@ function runAll(db: DatabaseSync, statements: string[]) {
     plan.some((s) => /ALTER TABLE terminals ADD COLUMN kind/.test(s)),
     true,
   );
-  check('and only the column and the restamp', plan.length, 2);
+  check('and the v7 coverage tables plus restamp', plan.length, 10);
+  check('the v5 plan adds the coverage tables', plan.some((s) => /CREATE TABLE IF NOT EXISTS route_coverages/.test(s)), true);
   checkDoesNotThrow('the v5 plan runs', () => runAll(db, plan));
   check(
     'the rows it already holds are filed as barangays',

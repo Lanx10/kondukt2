@@ -131,6 +131,27 @@ function memoryBackend() {
       if (/COALESCE\(MAX\(id\), 0\) AS max FROM terminals/.test(sql)) {
         return { max: state.nextTerminalId - 1 } as T;
       }
+      if (/COUNT\(\*\) AS n FROM terminals WHERE km_marker/.test(sql)) {
+        const [km, kind, parent, muni] = params as [number, string, number | null, number | null];
+        const excludeId = params.length > 4 ? Number(params[4]) : null;
+        const n = state.terminals.filter(
+          (r: any) =>
+            r.km_marker === km &&
+            r.kind === kind &&
+            (r.parent_terminal_id ?? null) === (parent ?? null) &&
+            (r.municipality_id ?? null) === (muni ?? null) &&
+            (excludeId === null || r.id !== excludeId),
+        ).length;
+        return { n } as T;
+      }
+      if (/FROM route_coverages WHERE id/.test(sql)) {
+        const row = state.routeCoverages.find((r: any) => r.id === params[0]);
+        return (row as T) ?? null;
+      }
+      if (/FROM place_km_posts WHERE id/.test(sql)) {
+        const row = state.kmPosts.find((r: any) => r.id === params[0]);
+        return (row as T) ?? null;
+      }
       if (/COUNT\(\*\) AS n FROM terminals WHERE lower\(name\)/.test(sql)) {
         const wanted = String(params[0]).toLowerCase();
         const excludeId = params.length > 1 ? Number(params[1]) : null;
@@ -203,6 +224,14 @@ function memoryBackend() {
           .sort((a, b) => a.km_marker - b.km_marker || a.id - b.id);
         return rows as T[];
       }
+      if (/FROM place_km_posts/.test(sql)) {
+        let rows = [...state.kmPosts];
+        if (params.length > 0 && params[0] != null) rows = rows.filter((r: any) => r.place_id === params[0]);
+        return rows.sort((a: any, b: any) => a.place_id - b.place_id || a.km_marker - b.km_marker || a.id - b.id) as T[];
+      }
+      if (/FROM route_coverage_places/.test(sql)) return [...state.routeCoveragePlaces] as T[];
+      if (/FROM route_coverage_km_posts/.test(sql)) return [...state.routeCoverageKmPosts] as T[];
+      if (/FROM route_coverages/.test(sql)) return [...state.routeCoverages] as T[];
       // Plain `SELECT * FROM terminals` — the Barangay Configuration, the
       // Terminal Configuration and the Barangay Editor's duplicate check all
       // read through it. Unhandled it fell through to `[]`, which is how the
@@ -234,6 +263,99 @@ function memoryBackend() {
         memory.listeners.forEach((fn) => fn());
         return { changes: 1, lastInsertRowId: id };
       }
+      if (/INSERT INTO place_km_posts/.test(sql)) {
+        const row = {
+          id: state.nextKmPostId++,
+          place_id: params[0] as number,
+          label: params[1] as string,
+          km_marker: params[2] as number,
+          is_active: params[3] as number,
+          is_primary: params[4] as number,
+        };
+        state.kmPosts.push(row as any);
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1, lastInsertRowId: row.id };
+      }
+      if (/UPDATE place_km_posts SET is_primary = 0/.test(sql)) {
+        const row = state.kmPosts.find((r: any) => r.id === params[0]);
+        if (row) (row as any).is_primary = 0;
+        return { changes: row ? 1 : 0 };
+      }
+      if (/UPDATE place_km_posts SET is_primary = 1/.test(sql)) {
+        const row = state.kmPosts.find((r: any) => r.id === params[0]);
+        if (row) (row as any).is_primary = 1;
+        memory.listeners.forEach((fn) => fn());
+        return { changes: row ? 1 : 0 };
+      }
+      if (/UPDATE place_km_posts SET is_active = 0/.test(sql)) {
+        const row = state.kmPosts.find((r: any) => r.id === params[0] && r.is_active === 1);
+        if (!row) return { changes: 0 };
+        (row as any).is_active = 0;
+        (row as any).is_primary = 0;
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1 };
+      }
+      if (/UPDATE place_km_posts SET label/.test(sql)) {
+        const row = state.kmPosts.find((r: any) => r.id === params[4] && r.place_id === params[5]);
+        if (!row) return { changes: 0 };
+        (row as any).label = params[0] as string;
+        (row as any).km_marker = params[1] as number;
+        (row as any).is_active = params[2] as number;
+        (row as any).is_primary = params[3] as number;
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1 };
+      }
+      if (/INSERT INTO route_coverages/.test(sql)) {
+        const row = {
+          id: state.nextRouteCoverageId++,
+          name: params[0] as string,
+          route_type: params[1] as string,
+          origin_terminal_id: params[2] as number,
+          destination_terminal_id: params[3] as number,
+          is_active: params[4] as number,
+        };
+        state.routeCoverages.push(row as any);
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1, lastInsertRowId: row.id };
+      }
+      if (/UPDATE route_coverages SET is_active = 0/.test(sql)) {
+        const row = state.routeCoverages.find((r: any) => r.id === params[0] && r.is_active === 1);
+        if (!row) return { changes: 0 };
+        (row as any).is_active = 0;
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1 };
+      }
+      if (/UPDATE route_coverages SET name/.test(sql)) {
+        const row = state.routeCoverages.find((r: any) => r.id === params[5]) as any;
+        if (!row) return { changes: 0 };
+        row.name = params[0] as string;
+        row.route_type = params[1] as string;
+        row.origin_terminal_id = params[2] as number;
+        row.destination_terminal_id = params[3] as number;
+        row.is_active = params[4] as number;
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1 };
+      }
+      if (/DELETE FROM route_coverage_places/.test(sql)) {
+        const before = state.routeCoveragePlaces.length;
+        state.routeCoveragePlaces = state.routeCoveragePlaces.filter((r: any) => r.route_coverage_id !== params[0]);
+        return { changes: before - state.routeCoveragePlaces.length };
+      }
+      if (/DELETE FROM route_coverage_km_posts/.test(sql)) {
+        const before = state.routeCoverageKmPosts.length;
+        state.routeCoverageKmPosts = state.routeCoverageKmPosts.filter((r: any) => r.route_coverage_id !== params[0]);
+        return { changes: before - state.routeCoverageKmPosts.length };
+      }
+      if (/INSERT INTO route_coverage_places/.test(sql)) {
+        state.routeCoveragePlaces.push({ route_coverage_id: params[0] as number, place_id: params[1] as number, sort_order: params[2] as number } as any);
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1 };
+      }
+      if (/INSERT INTO route_coverage_km_posts/.test(sql)) {
+        state.routeCoverageKmPosts.push({ route_coverage_id: params[0] as number, km_post_id: params[1] as number, sort_order: params[2] as number } as any);
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1 };
+      }
       if (/INSERT INTO trips/.test(sql)) {
         const row = {
           id: state.nextTripId++,
@@ -245,7 +367,10 @@ function memoryBackend() {
           distance_km_milli: params[4] as number,
           status: 'ACTIVE' as const,
           uses_sctex: (params[5] as number) ? 1 : 0,
-        };
+          route_coverage_id: (params[6] as number | null) ?? null,
+          route_name_snapshot: (params[7] as string | null) ?? null,
+          route_type_snapshot: (params[8] as string | null) ?? null,
+        } as any;
         state.trips.push(row);
         memory.listeners.forEach((fn) => fn());
         return { changes: 1, lastInsertRowId: row.id };
@@ -286,22 +411,33 @@ function memoryBackend() {
           municipality_id: (params[3] as number | null) ?? null,
           // The bind the SQL statement's fifth placeholder carries.
           kind: (params[4] as import('./schema').TerminalKind) ?? 'BARANGAY',
-        };
+          parent_terminal_id: (params[5] as number | null) ?? null,
+        } as any;
         state.terminals.push(row);
         memory.listeners.forEach((fn) => fn());
         return { changes: 1, lastInsertRowId: row.id };
       }
+      if (/UPDATE terminals SET km_marker/.test(sql) && !/UPDATE terminals SET name/.test(sql)) {
+        const row = state.terminals.find((r: any) => r.id === params[1]);
+        if (!row) return { changes: 0 };
+        (row as any).km_marker = params[0] as number;
+        memory.listeners.forEach((fn) => fn());
+        return { changes: 1 };
+      }
       if (/UPDATE terminals SET name/.test(sql)) {
-        // name, km_marker, is_active, and municipality_id only when the
-        // statement carries it — the same conditional the SQL UPDATE uses.
         const hasLink = /municipality_id/.test(sql);
-        const id = (hasLink ? params[4] : params[3]) as number;
-        const row = state.terminals.find((t) => t.id === id);
+        const hasParent = /parent_terminal_id/.test(sql);
+        const id = params[params.length - 1] as number;
+        const row = state.terminals.find((t) => t.id === id) as any;
         if (!row) return { changes: 0 };
         row.name = params[0] as string;
         row.km_marker = params[1] as number;
         row.is_active = (params[2] as 0 | 1) === 1 ? 1 : 0;
-        if (hasLink) row.municipality_id = (params[3] as number | null) ?? null;
+        if (hasLink && hasParent) {
+          row.municipality_id = (params[3] as number | null) ?? null;
+          row.parent_terminal_id = (params[4] as number | null) ?? null;
+        } else if (hasLink) row.municipality_id = (params[3] as number | null) ?? null;
+        else if (hasParent) row.parent_terminal_id = (params[3] as number | null) ?? null;
         memory.listeners.forEach((fn) => fn());
         return { changes: 1 };
       }
@@ -386,7 +522,13 @@ function memorySeed() {
     nextTerminalId: maxId(seed.terminals),
     nextMunicipalityId: maxId(seed.municipalities),
     municipalities: seed.municipalities,
-    terminals: seed.terminals,
+    terminals: seed.terminals.map((r) => ({ parent_terminal_id: null, ...r })),
+    kmPosts: [] as import('./schema').PlaceKmPostRowRecord[],
+    routeCoverages: [] as import('./schema').RouteCoverageRowRecord[],
+    routeCoveragePlaces: [] as import('./schema').RouteCoveragePlaceRowRecord[],
+    routeCoverageKmPosts: [] as import('./schema').RouteCoverageKmPostRowRecord[],
+    nextKmPostId: 1,
+    nextRouteCoverageId: 1,
   };
 }
 
@@ -510,7 +652,7 @@ export async function seedIfEmpty(
     if (demo) await repairDuplicateTripNumbers(opened);
     return;
   }
-  if (seeded?.value === 'v3' || seeded?.value === 'v4' || seeded?.value === 'v5') {
+  if (seeded?.value === 'v3' || seeded?.value === 'v4' || seeded?.value === 'v5' || seeded?.value === 'v6') {
     // Additive, and every statement is planned against the columns the file
     // actually has (`storeSchema.test.ts` runs this plan on a real SQLite).
     const columns = await schemaColumns(opened);
@@ -581,7 +723,7 @@ export async function seedIfEmpty(
     }
     for (const row of seed.terminals) {
       await opened.runAsync(
-        'INSERT INTO terminals (id, name, km_marker, is_active, municipality_id, kind) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO terminals (id, name, km_marker, is_active, municipality_id, kind, parent_terminal_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
         row.id,
         row.name,
         row.km_marker,
@@ -591,14 +733,16 @@ export async function seedIfEmpty(
         // terminals rather than taking the column default — otherwise the
         // demo dataset would land in the Barangay Configuration list.
         row.kind,
+        row.parent_terminal_id ?? null,
       );
     }
     for (const row of seed.trips) {
       await opened.runAsync(
         `INSERT INTO trips
           (id, trip_number, origin_location_snapshot, destination_location_snapshot,
-           started_at, ended_at, distance_km_milli, status, uses_sctex)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           started_at, ended_at, distance_km_milli, status, uses_sctex,
+           route_coverage_id, route_name_snapshot, route_type_snapshot)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         row.id,
         row.trip_number,
         row.origin_location_snapshot,
@@ -608,6 +752,9 @@ export async function seedIfEmpty(
         row.distance_km_milli,
         row.status,
         row.uses_sctex,
+        row.route_coverage_id ?? null,
+        row.route_name_snapshot ?? null,
+        row.route_type_snapshot ?? null,
       );
     }
     for (const row of seed.tickets) {
@@ -890,6 +1037,8 @@ export type SaveTerminalInput = {
    * list different records.
    */
   kind?: import('./schema').TerminalKind;
+  /** Owning terminal for a place row. Absent = leave alone (update) / NULL (insert). */
+  parent_terminal_id?: number | null;
 };
 
 export type SaveTerminalResult =
@@ -922,9 +1071,9 @@ export type SaveTerminalResult =
  * written here. Both paths run through the store's change notification, so
  * the list repaints without a manual refresh.
  */
-export async function saveTerminal(input: SaveTerminalInput): Promise<SaveTerminalResult> {
+export async function saveTerminal(input: SaveTerminalInput, handle?: SQLite.SQLiteDatabase): Promise<SaveTerminalResult> {
   try {
-    const opened = await openDatabase();
+    const opened = handle ?? (await openDatabase());
     // Scoped to THIS row's registry. A barangay and a terminal are separate
     // records — transferState already refuses to treat one as a duplicate of
     // the other — so an unscoped name match let a terminal block a barangay of
@@ -933,32 +1082,70 @@ export async function saveTerminal(input: SaveTerminalInput): Promise<SaveTermin
     // one, and those get the column default below, so the same fallback is
     // used here.
     const kind = input.kind ?? 'BARANGAY';
+    // Owner Q4: same name allowed, same KM not — scoped by kind + parent +
+    // municipality. Effective parent/muni fall back to the stored row on
+    // update when the caller did not pass them.
+    let effParent: number | null = input.parent_terminal_id ?? null;
+    let effMuni: number | null = input.municipality_id ?? null;
+    if (input.id !== null && (input.parent_terminal_id === undefined || input.municipality_id === undefined)) {
+      const cur = await opened.getFirstAsync<import('./schema').TerminalRowRecord>(
+        'SELECT * FROM terminals WHERE id = ?',
+        input.id,
+      );
+      if (cur) {
+        if (input.parent_terminal_id === undefined) effParent = cur.parent_terminal_id ?? null;
+        if (input.municipality_id === undefined) effMuni = cur.municipality_id ?? null;
+      }
+    }
+    if (input.parent_terminal_id != null) {
+      const parent = await opened.getFirstAsync<import('./schema').TerminalRowRecord>(
+        'SELECT * FROM terminals WHERE id = ?',
+        input.parent_terminal_id,
+      );
+      if (!parent || parent.kind !== 'TERMINAL') {
+        return { kind: 'rejected', reason: 'That terminal is no longer available.' };
+      }
+    }
     const dupe =
       input.id === null
         ? await opened.getFirstAsync<{ n: number }>(
-            'SELECT COUNT(*) AS n FROM terminals WHERE lower(name) = lower(?) AND kind = ?',
-            input.name,
+            'SELECT COUNT(*) AS n FROM terminals WHERE km_marker = ? AND kind = ? AND parent_terminal_id IS ? AND municipality_id IS ?',
+            input.km_marker,
             kind,
+            effParent,
+            effMuni,
           )
         : await opened.getFirstAsync<{ n: number }>(
-            'SELECT COUNT(*) AS n FROM terminals WHERE lower(name) = lower(?) AND kind = ? AND id != ?',
-            input.name,
+            'SELECT COUNT(*) AS n FROM terminals WHERE km_marker = ? AND kind = ? AND parent_terminal_id IS ? AND municipality_id IS ? AND id != ?',
+            input.km_marker,
             kind,
+            effParent,
+            effMuni,
             input.id,
           );
     if ((dupe?.n ?? 0) > 0) {
-      const comma = input.name.indexOf(',');
-      const reason =
-        comma === -1
-          ? `${input.name} is already registered.`
-          : `${input.name.slice(0, comma).trim()} is already registered in ${input
-              .name.slice(comma + 1)
-              .trim()}.`;
+      const muniName =
+        effMuni === null
+          ? null
+          : (await opened.getFirstAsync<{ name: string }>(
+              'SELECT name FROM municipalities WHERE id = ?',
+              effMuni,
+            ))?.name ?? null;
+      const termName =
+        effParent === null
+          ? null
+          : (await opened.getFirstAsync<{ name: string }>(
+              'SELECT name FROM terminals WHERE id = ?',
+              effParent,
+            ))?.name ?? null;
+      // ponytail: sentence mirrors terminalEditorState.duplicateKmError wording via formatted KM.
+      const kmText = `${input.km_marker / 1000}`;
+      const reason = `A place at ${kmText} KM is already registered${muniName ? ` in ${muniName}` : ''}${termName ? ` under ${termName}` : ''}.`;
       return { kind: 'rejected', reason };
     }
     if (input.id === null) {
       const result = await opened.runAsync(
-        'INSERT INTO terminals (name, km_marker, is_active, municipality_id, kind) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO terminals (name, km_marker, is_active, municipality_id, kind, parent_terminal_id) VALUES (?, ?, ?, ?, ?, ?)',
         input.name,
         input.km_marker,
         input.is_active,
@@ -966,26 +1153,48 @@ export async function saveTerminal(input: SaveTerminalInput): Promise<SaveTermin
         // Bound rather than left to the column default so the statement keeps
         // one shape (the memory fallback reads its binds positionally).
         input.kind ?? 'BARANGAY',
+        input.parent_terminal_id ?? null,
       );
       return { kind: 'saved', id: Number(result.lastInsertRowId) };
     }
     const hasLink = input.municipality_id !== undefined;
-    const result = hasLink
-      ? await opened.runAsync(
-          'UPDATE terminals SET name = ?, km_marker = ?, is_active = ?, municipality_id = ? WHERE id = ?',
-          input.name,
-          input.km_marker,
-          input.is_active,
-          input.municipality_id ?? null,
-          input.id,
-        )
-      : await opened.runAsync(
-          'UPDATE terminals SET name = ?, km_marker = ?, is_active = ? WHERE id = ?',
-          input.name,
-          input.km_marker,
-          input.is_active,
-          input.id,
-        );
+    const hasParent = input.parent_terminal_id !== undefined;
+    const result =
+      hasLink && hasParent
+        ? await opened.runAsync(
+            'UPDATE terminals SET name = ?, km_marker = ?, is_active = ?, municipality_id = ?, parent_terminal_id = ? WHERE id = ?',
+            input.name,
+            input.km_marker,
+            input.is_active,
+            input.municipality_id ?? null,
+            input.parent_terminal_id ?? null,
+            input.id,
+          )
+        : hasLink
+          ? await opened.runAsync(
+              'UPDATE terminals SET name = ?, km_marker = ?, is_active = ?, municipality_id = ? WHERE id = ?',
+              input.name,
+              input.km_marker,
+              input.is_active,
+              input.municipality_id ?? null,
+              input.id,
+            )
+          : hasParent
+            ? await opened.runAsync(
+                'UPDATE terminals SET name = ?, km_marker = ?, is_active = ?, parent_terminal_id = ? WHERE id = ?',
+                input.name,
+                input.km_marker,
+                input.is_active,
+                input.parent_terminal_id ?? null,
+                input.id,
+              )
+            : await opened.runAsync(
+                'UPDATE terminals SET name = ?, km_marker = ?, is_active = ? WHERE id = ?',
+                input.name,
+                input.km_marker,
+                input.is_active,
+                input.id,
+              );
     return result.changes > 0 ? { kind: 'saved', id: input.id } : { kind: 'notFound' };
   } catch {
     return { kind: 'failed' };
@@ -1037,6 +1246,7 @@ export async function importStops(
     km_marker: number;
     is_active: 0 | 1;
     municipality_id: number | null;
+    parent_terminal_id?: number | null;
   }[],
   kind: import('./schema').TerminalKind,
   /** The handle, for a test that drives this against a real engine. */
@@ -1049,29 +1259,27 @@ export async function importStops(
     await opened.withTransactionAsync(async () => {
       for (const stop of stops) {
         const dupe = await opened.getFirstAsync<{ n: number }>(
-          'SELECT COUNT(*) AS n FROM terminals WHERE lower(name) = lower(?)',
-          stop.name,
+          'SELECT COUNT(*) AS n FROM terminals WHERE km_marker = ? AND kind = ? AND parent_terminal_id IS ? AND municipality_id IS ?',
+          stop.km_marker,
+          kind,
+          stop.parent_terminal_id ?? null,
+          stop.municipality_id,
         );
         if ((dupe?.n ?? 0) > 0) {
-          const comma = stop.name.indexOf(',');
           outcome.skipped.push({
             label: stop.name,
-            reason:
-              comma === -1
-                ? `${stop.name} is already registered.`
-                : `${stop.name.slice(0, comma).trim()} is already registered in ${stop
-                    .name.slice(comma + 1)
-                    .trim()}.`,
+            reason: `A place at ${stop.km_marker / 1000} KM is already registered.`,
           });
           continue;
         }
         await opened.runAsync(
-          'INSERT INTO terminals (name, km_marker, is_active, municipality_id, kind) VALUES (?, ?, ?, ?, ?)',
+          'INSERT INTO terminals (name, km_marker, is_active, municipality_id, kind, parent_terminal_id) VALUES (?, ?, ?, ?, ?, ?)',
           stop.name,
           stop.km_marker,
           stop.is_active,
           stop.municipality_id,
           kind,
+          stop.parent_terminal_id ?? null,
         );
         outcome.inserted += 1;
       }
@@ -1120,16 +1328,19 @@ export async function importMunicipalities(
     const opened = handle ?? (await openDatabase());
     await opened.withTransactionAsync(async () => {
       for (const row of rows) {
-        const existing = await opened.getFirstAsync<{ n: number }>(
-          'SELECT COUNT(*) AS n FROM municipalities WHERE lower(name) = lower(?) AND lower(province) = lower(?)',
+        const existing = await opened.getFirstAsync<{ id: number }>(
+          'SELECT id FROM municipalities WHERE lower(name) = lower(?) AND lower(province) = lower(?)',
           row.name,
           row.province,
         );
-        if ((existing?.n ?? 0) > 0) {
+        if (existing) {
           outcome.skipped.push({
             label: row.name,
             reason: `${row.name} is already listed in ${row.province}.`,
           });
+          // The documented contract: ids for rows that existed too, so a
+          // re-import links its stops to the same town instead of null.
+          outcome.idsByName.set(municipalityKey(row.name, row.province), Number(existing.id));
           continue;
         }
         const result = await opened.runAsync(
@@ -1365,6 +1576,8 @@ export type StartTripInput = {
   originTerminalId: number;
   destinationTerminalId: number;
   usesSctex: boolean;
+  /** Named route coverage adopted for this trip; absent/null = none. */
+  routeCoverageId?: number | null;
   /** Device clock at the moment the user pressed start. */
   startedAt: number;
 };
@@ -1421,6 +1634,31 @@ export async function startTrip(input: StartTripInput): Promise<StartTripResult>
         result = { kind: 'invalid', reason: 'A terminal KM marker is not configured.' };
         return;
       }
+      let routeName: string | null = null;
+      let routeType: string | null = null;
+      let routeId: number | null = null;
+      if (input.routeCoverageId != null) {
+        const route = await opened.getFirstAsync<import('./schema').RouteCoverageRowRecord>(
+          'SELECT * FROM route_coverages WHERE id = ?',
+          input.routeCoverageId,
+        );
+        if (!route || route.is_active !== 1) {
+          result = { kind: 'invalid', reason: 'That route is no longer available. Choose another route.' };
+          return;
+        }
+        const endpointsMatch =
+          (route.origin_terminal_id === input.originTerminalId &&
+            route.destination_terminal_id === input.destinationTerminalId) ||
+          (route.origin_terminal_id === input.destinationTerminalId &&
+            route.destination_terminal_id === input.originTerminalId);
+        if (!endpointsMatch) {
+          result = { kind: 'invalid', reason: 'That route does not run between these terminals.' };
+          return;
+        }
+        routeId = route.id;
+        routeName = route.name;
+        routeType = route.route_type;
+      }
       const distance = Math.abs(destination.km_marker - origin.km_marker);
       if (distance <= 0) {
         result = { kind: 'invalid', reason: 'The route distance is zero. Choose different terminals.' };
@@ -1442,14 +1680,18 @@ export async function startTrip(input: StartTripInput): Promise<StartTripResult>
       const insertResult = await opened.runAsync(
         `INSERT INTO trips
           (trip_number, origin_location_snapshot, destination_location_snapshot,
-           started_at, ended_at, distance_km_milli, status, uses_sctex)
-         VALUES (?, ?, ?, ?, NULL, ?, 'ACTIVE', ?)`,
+           started_at, ended_at, distance_km_milli, status, uses_sctex,
+           route_coverage_id, route_name_snapshot, route_type_snapshot)
+         VALUES (?, ?, ?, ?, NULL, ?, 'ACTIVE', ?, ?, ?, ?)`,
         nextNumber,
         origin.name,
         destination.name,
         input.startedAt,
         distance,
         input.usesSctex ? 1 : 0,
+        routeId,
+        routeName,
+        routeType,
       );
       result = { kind: 'started', tripId: insertResult.lastInsertRowId, tripNumber: nextNumber };
     });
@@ -1592,6 +1834,328 @@ export async function fetchDefaultTripId(): Promise<number | null> {
     'SELECT id FROM trips ORDER BY started_at DESC',
   );
   return latest?.id ?? null;
+}
+
+
+// ── Terminal → Places → KM Posts + named route coverages (v7) ──────────────
+// No DELETE anywhere (owner Q2): removal is deactivate-only.
+
+export type SaveKmPostInput = {
+  id: number | null;
+  place_id: number;
+  label: string;
+  km_marker: number;
+  is_primary: boolean;
+  is_active?: 0 | 1;
+};
+export type SaveKmPostResult =
+  | { kind: 'saved'; id: number }
+  | { kind: 'rejected'; reason: string }
+  | { kind: 'notFound' }
+  | { kind: 'failed' };
+export type DeactivateKmPostResult =
+  | { kind: 'deactivated' }
+  | { kind: 'lastActive'; reason: string }
+  | { kind: 'notFound' }
+  | { kind: 'failed' };
+
+export async function fetchKmPosts(
+  placeId?: number,
+  handle?: SQLite.SQLiteDatabase,
+): Promise<import('./schema').PlaceKmPostRowRecord[]> {
+  const opened = handle ?? (await openDatabase());
+  const sql =
+    placeId === undefined
+      ? 'SELECT * FROM place_km_posts ORDER BY place_id, km_marker, id'
+      : 'SELECT * FROM place_km_posts WHERE place_id = ? ORDER BY km_marker, id';
+  const rows = await opened.getAllAsync<import('./schema').PlaceKmPostRowRecord>(
+    sql,
+    ...(placeId === undefined ? [] : [placeId]),
+  );
+  return rows ?? [];
+}
+
+export async function saveKmPost(input: SaveKmPostInput, handle?: SQLite.SQLiteDatabase): Promise<SaveKmPostResult> {
+  try {
+    const opened = handle ?? (await openDatabase());
+    let result: SaveKmPostResult = { kind: 'failed' };
+    await opened.withTransactionAsync(async () => {
+      const place = await opened.getFirstAsync<import('./schema').TerminalRowRecord>(
+        'SELECT * FROM terminals WHERE id = ?',
+        input.place_id,
+      );
+      if (!place || place.kind !== 'BARANGAY') {
+        result = { kind: 'rejected', reason: 'That place is no longer available.' };
+        return;
+      }
+      const label = input.label.trim();
+      if (label === '') {
+        result = { kind: 'rejected', reason: 'Enter a KM post label.' };
+        return;
+      }
+      if (input.km_marker < 0 || !Number.isSafeInteger(input.km_marker)) {
+        result = { kind: 'rejected', reason: 'Enter a valid KM marker.' };
+        return;
+      }
+      const existing = await opened.getAllAsync<import('./schema').PlaceKmPostRowRecord>(
+        'SELECT * FROM place_km_posts WHERE place_id = ?',
+        input.place_id,
+      );
+      const active = (existing ?? []).filter((r) => r.is_active === 1);
+      const dupLabel = (existing ?? []).some(
+        (r) => r.id !== input.id && r.label.toLowerCase() === label.toLowerCase(),
+      );
+      if (dupLabel) {
+        result = { kind: 'rejected', reason: `A KM post labeled "${label}" already exists in this place.` };
+        return;
+      }
+      const dupKm = (existing ?? []).some(
+        (r) => r.id !== input.id && r.km_marker === input.km_marker,
+      );
+      if (dupKm) {
+        result = { kind: 'rejected', reason: `A KM post at ${input.km_marker / 1000} KM already exists in this place.` };
+        return;
+      }
+      const isActive = input.is_active ?? 1;
+      const firstPost = (existing ?? []).length === 0;
+      const wantPrimary = input.is_primary || firstPost;
+      if (wantPrimary) {
+        for (const r of existing ?? []) {
+          if (r.id !== input.id && r.is_primary === 1) {
+            await opened.runAsync('UPDATE place_km_posts SET is_primary = 0 WHERE id = ?', r.id);
+          }
+        }
+      }
+      let postId: number;
+      if (input.id === null) {
+        const ins = await opened.runAsync(
+          'INSERT INTO place_km_posts (place_id, label, km_marker, is_active, is_primary) VALUES (?, ?, ?, ?, ?)',
+          input.place_id,
+          label,
+          input.km_marker,
+          isActive,
+          wantPrimary && isActive === 1 ? 1 : 0,
+        );
+        postId = Number(ins.lastInsertRowId);
+      } else {
+        const upd = await opened.runAsync(
+          'UPDATE place_km_posts SET label = ?, km_marker = ?, is_active = ?, is_primary = ? WHERE id = ? AND place_id = ?',
+          label,
+          input.km_marker,
+          isActive,
+          wantPrimary && isActive === 1 ? 1 : 0,
+          input.id,
+          input.place_id,
+        );
+        if (upd.changes === 0) {
+          result = { kind: 'notFound' };
+          return;
+        }
+        postId = input.id;
+      }
+      // Ensure exactly one active primary: if none ended up primary, promote lowest active.
+      const after = await opened.getAllAsync<import('./schema').PlaceKmPostRowRecord>(
+        'SELECT * FROM place_km_posts WHERE place_id = ?',
+        input.place_id,
+      );
+      const actives = (after ?? []).filter((r) => r.is_active === 1).sort((x, y) => x.km_marker - y.km_marker || x.id - y.id);
+      const hasPrimary = actives.some((r) => r.is_primary === 1);
+      if (!hasPrimary && actives.length > 0) {
+        await opened.runAsync('UPDATE place_km_posts SET is_primary = 1 WHERE id = ?', actives[0].id);
+      }
+      const primary = actives.find((r) => r.is_primary === 1) ?? actives[0];
+      if (primary) {
+        await opened.runAsync('UPDATE terminals SET km_marker = ? WHERE id = ?', primary.km_marker, input.place_id);
+      }
+      result = { kind: 'saved', id: postId };
+    });
+    return result;
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+export async function deactivateKmPost(postId: number, handle?: SQLite.SQLiteDatabase): Promise<DeactivateKmPostResult> {
+  try {
+    const opened = handle ?? (await openDatabase());
+    let result: DeactivateKmPostResult = { kind: 'failed' };
+    await opened.withTransactionAsync(async () => {
+      const post = await opened.getFirstAsync<import('./schema').PlaceKmPostRowRecord>(
+        'SELECT * FROM place_km_posts WHERE id = ?',
+        postId,
+      );
+      if (!post || post.is_active !== 1) {
+        result = { kind: 'notFound' };
+        return;
+      }
+      const siblings = await opened.getAllAsync<import('./schema').PlaceKmPostRowRecord>(
+        'SELECT * FROM place_km_posts WHERE place_id = ?',
+        post.place_id,
+      );
+      const actives = (siblings ?? []).filter((r) => r.is_active === 1);
+      if (actives.length <= 1) {
+        result = { kind: 'lastActive', reason: 'A place needs at least one active KM post.' };
+        return;
+      }
+      await opened.runAsync(
+        'UPDATE place_km_posts SET is_active = 0, is_primary = 0 WHERE id = ? AND is_active = 1',
+        postId,
+      );
+      if (post.is_primary === 1) {
+        const remaining = actives
+          .filter((r) => r.id !== postId)
+          .sort((x, y) => x.km_marker - y.km_marker || x.id - y.id);
+        if (remaining.length > 0) {
+          await opened.runAsync('UPDATE place_km_posts SET is_primary = 1 WHERE id = ?', remaining[0].id);
+          await opened.runAsync('UPDATE terminals SET km_marker = ? WHERE id = ?', remaining[0].km_marker, post.place_id);
+        }
+      }
+      result = { kind: 'deactivated' };
+    });
+    return result;
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+export type SaveRouteCoverageInput = {
+  id: number | null;
+  name: string;
+  route_type: import('./schema').RouteType;
+  origin_terminal_id: number;
+  destination_terminal_id: number;
+  is_active?: 0 | 1;
+  place_ids: number[];
+  km_post_ids: number[];
+};
+export type SaveRouteCoverageResult =
+  | { kind: 'saved'; id: number }
+  | { kind: 'rejected'; reason: string }
+  | { kind: 'notFound' }
+  | { kind: 'failed' };
+
+export async function fetchRouteCoverages(
+  handle?: SQLite.SQLiteDatabase,
+): Promise<import('./schema').RouteCoverageRowRecord[]> {
+  const opened = handle ?? (await openDatabase());
+  const rows = await opened.getAllAsync<import('./schema').RouteCoverageRowRecord>(
+    'SELECT * FROM route_coverages ORDER BY name, id',
+  );
+  return rows ?? [];
+}
+export async function fetchRouteCoveragePlaces(handle?: SQLite.SQLiteDatabase) {
+  const opened = handle ?? (await openDatabase());
+  return (await opened.getAllAsync<import('./schema').RouteCoveragePlaceRowRecord>(
+    'SELECT * FROM route_coverage_places ORDER BY route_coverage_id, sort_order, place_id',
+  )) ?? [];
+}
+export async function fetchRouteCoverageKmPosts(handle?: SQLite.SQLiteDatabase) {
+  const opened = handle ?? (await openDatabase());
+  return (await opened.getAllAsync<import('./schema').RouteCoverageKmPostRowRecord>(
+    'SELECT * FROM route_coverage_km_posts ORDER BY route_coverage_id, sort_order, km_post_id',
+  )) ?? [];
+}
+
+export async function saveRouteCoverage(input: SaveRouteCoverageInput, handle?: SQLite.SQLiteDatabase): Promise<SaveRouteCoverageResult> {
+  try {
+    const opened = handle ?? (await openDatabase());
+    let result: SaveRouteCoverageResult = { kind: 'failed' };
+    await opened.withTransactionAsync(async () => {
+      if (input.name.trim() === '') {
+        result = { kind: 'rejected', reason: 'Enter a route name.' };
+        return;
+      }
+      if (input.origin_terminal_id === input.destination_terminal_id) {
+        result = { kind: 'rejected', reason: 'Origin and destination must be different terminals.' };
+        return;
+      }
+      for (const tid of [input.origin_terminal_id, input.destination_terminal_id]) {
+        const t = await opened.getFirstAsync<import('./schema').TerminalRowRecord>(
+          'SELECT * FROM terminals WHERE id = ?',
+          tid,
+        );
+        if (!t || t.kind !== 'TERMINAL') {
+          result = { kind: 'rejected', reason: 'That terminal is no longer available.' };
+          return;
+        }
+      }
+      const placeSet = new Set(input.place_ids);
+      const posts = input.km_post_ids.length
+        ? await opened.getAllAsync<import('./schema').PlaceKmPostRowRecord>(
+            `SELECT * FROM place_km_posts WHERE id IN (${input.km_post_ids.map(() => '?').join(',')})`,
+            ...input.km_post_ids,
+          )
+        : [];
+      for (const post of posts ?? []) {
+        if (!placeSet.has(post.place_id)) {
+          result = { kind: 'rejected', reason: 'Covered KM posts must belong to a covered place.' };
+          return;
+        }
+      }
+      let routeId: number;
+      if (input.id === null) {
+        const ins = await opened.runAsync(
+          'INSERT INTO route_coverages (name, route_type, origin_terminal_id, destination_terminal_id, is_active) VALUES (?, ?, ?, ?, ?)',
+          input.name.trim(),
+          input.route_type,
+          input.origin_terminal_id,
+          input.destination_terminal_id,
+          input.is_active ?? 1,
+        );
+        routeId = Number(ins.lastInsertRowId);
+      } else {
+        const upd = await opened.runAsync(
+          'UPDATE route_coverages SET name = ?, route_type = ?, origin_terminal_id = ?, destination_terminal_id = ?, is_active = ? WHERE id = ?',
+          input.name.trim(),
+          input.route_type,
+          input.origin_terminal_id,
+          input.destination_terminal_id,
+          input.is_active ?? 1,
+          input.id,
+        );
+        if (upd.changes === 0) {
+          result = { kind: 'notFound' };
+          return;
+        }
+        routeId = input.id;
+        await opened.runAsync('DELETE FROM route_coverage_places WHERE route_coverage_id = ?', routeId);
+        await opened.runAsync('DELETE FROM route_coverage_km_posts WHERE route_coverage_id = ?', routeId);
+      }
+      for (const [i, pid] of input.place_ids.entries()) {
+        await opened.runAsync(
+          'INSERT INTO route_coverage_places (route_coverage_id, place_id, sort_order) VALUES (?, ?, ?)',
+          routeId,
+          pid,
+          i,
+        );
+      }
+      for (const [i, kpid] of input.km_post_ids.entries()) {
+        await opened.runAsync(
+          'INSERT INTO route_coverage_km_posts (route_coverage_id, km_post_id, sort_order) VALUES (?, ?, ?)',
+          routeId,
+          kpid,
+          i,
+        );
+      }
+      result = { kind: 'saved', id: routeId };
+    });
+    return result;
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+export async function deactivateRouteCoverage(routeId: number, handle?: SQLite.SQLiteDatabase): Promise<DeactivateResult> {
+  try {
+    const opened = handle ?? (await openDatabase());
+    const r = await opened.runAsync(
+      'UPDATE route_coverages SET is_active = 0 WHERE id = ? AND is_active = 1',
+      routeId,
+    );
+    return r.changes > 0 ? 'deactivated' : 'notFound';
+  } catch {
+    return 'failed';
+  }
 }
 
 /** Adds a ticket. Derives the total; never stores an authored one. */

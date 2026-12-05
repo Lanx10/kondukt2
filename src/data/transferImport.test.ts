@@ -162,7 +162,7 @@ async function main() {
   assert.equal(again.skipped.length, 1);
   assert.equal(
     again.skipped[0].reason,
-    'Santa Cruz is already registered in Olongapo City.',
+    'A place at 232.4 KM is already registered.',
     'the store names what and where, exactly as saveTerminal does',
   );
   const municipalitiesAgain = await importMunicipalities(FILE_MUNICIPALITIES, handle);
@@ -205,8 +205,8 @@ async function main() {
   );
   assert.equal(
     terminals.inserted,
-    0,
-    'a terminal with a barangay’s composed name is the same lower(name) and is refused',
+    1,
+    'owner Q4: duplicate scope includes kind, so a TERMINAL at a barangay KM is a different scope',
   );
 
   const terminalOnly = await importStops(
@@ -220,7 +220,7 @@ async function main() {
     .all() as unknown as { kind: string }[];
   assert.deepEqual(
     kinds.map((row) => row.kind),
-    ['BARANGAY', 'BARANGAY', 'BARANGAY', 'TERMINAL'],
+    ['BARANGAY', 'BARANGAY', 'BARANGAY', 'TERMINAL', 'TERMINAL'],
     'each row is filed under the registry that wrote it',
   );
 

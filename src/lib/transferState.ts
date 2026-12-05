@@ -44,7 +44,7 @@ import { formatScaled, SCALE_KM } from './fareFormat';
  */
 
 /** The envelope's shape version. A file from a newer app is refused whole. */
-export const TRANSFER_FORMAT_VERSION = 1;
+export const TRANSFER_FORMAT_VERSION = 2;
 
 /** Which registry a file carries. Read from the file, never inferred. */
 export type TransferKind = 'barangay-config' | 'terminal-config';
@@ -95,6 +95,27 @@ export type ExportedStop = {
   /** Integer thousandths of a km — the stored unit, never rounded text. */
   km_marker: number;
   is_active: 0 | 1;
+  /** Owning terminal's name (v2); absent in v1 files → Unassigned. */
+  parent_terminal?: string | null;
+};
+
+export type ExportedKmPost = {
+  place_name: string;
+  place_municipality: string | null;
+  label: string;
+  km_marker: number;
+  is_active: 0 | 1;
+  is_primary: 0 | 1;
+};
+
+export type ExportedRouteCoverage = {
+  name: string;
+  route_type: string;
+  origin_terminal: string;
+  destination_terminal: string;
+  is_active: 0 | 1;
+  places: string[];
+  km_posts: { place_name: string; label: string }[];
 };
 
 /** The document as written. `exportedAt` is epoch millis. */
@@ -118,6 +139,13 @@ export function buildBarangayFile(
   municipalities: MunicipalityRowRecord[],
   barangays: TerminalRowRecord[],
   now: number,
+  extra?: {
+    kmPosts?: import('../data/schema').PlaceKmPostRowRecord[];
+    routeCoverages?: import('../data/schema').RouteCoverageRowRecord[];
+    allTerminals?: TerminalRowRecord[];
+    routePlaces?: import('../data/schema').RouteCoveragePlaceRowRecord[];
+    routePosts?: import('../data/schema').RouteCoverageKmPostRowRecord[];
+  },
 ): TransferFile {
   const file: TransferFile = {
     format: 'kondukt-transfer',
@@ -127,8 +155,45 @@ export function buildBarangayFile(
     municipalities: municipalities.map(toExportedMunicipality),
   };
   file.barangays = barangays.map((row) =>
-    toExportedStop(row, municipalityNameById(municipalities)),
+    toExportedStop(row, municipalityNameById(municipalities), extra?.allTerminals),
   );
+  if (extra?.kmPosts) {
+    const byId = new Map(mergeRows(barangays, extra.allTerminals).map((r) => [r.id, r]));
+    const muniById = municipalityNameById(municipalities);
+    file.km_posts = extra.kmPosts.map((post) => {
+      const place = byId.get(post.place_id);
+      return {
+        place_name: place ? barangayNameOf(place.name) : '',
+        place_municipality: place?.municipality_id == null ? null : muniById.get(place.municipality_id) ?? null,
+        label: post.label,
+        km_marker: post.km_marker,
+        is_active: post.is_active === 1 ? 1 : 0,
+        is_primary: post.is_primary === 1 ? 1 : 0,
+      } as ExportedKmPost;
+    });
+  }
+  if (extra?.routeCoverages) {
+    const all = mergeRows(barangays, extra.allTerminals);
+    const byId = new Map(all.map((r) => [r.id, r]));
+    file.route_coverages = extra.routeCoverages.map((route) => {
+      const links = (extra.routePlaces ?? []).filter((l) => l.route_coverage_id === route.id).sort((x, y) => x.sort_order - y.sort_order);
+      const postLinks = (extra.routePosts ?? []).filter((l) => l.route_coverage_id === route.id).sort((x, y) => x.sort_order - y.sort_order);
+      const postById = new Map((extra.kmPosts ?? []).map((x) => [x.id, x]));
+      return {
+        name: route.name,
+        route_type: route.route_type,
+        origin_terminal: byId.get(route.origin_terminal_id)?.name ?? '',
+        destination_terminal: byId.get(route.destination_terminal_id)?.name ?? '',
+        is_active: route.is_active === 1 ? 1 : 0,
+        places: links.map((l) => byId.get(l.place_id)?.name ?? '').filter(Boolean),
+        km_posts: postLinks.flatMap((l) => {
+          const post = postById.get(l.km_post_id);
+          const place = post ? byId.get(post.place_id) : undefined;
+          return post && place ? [{ place_name: place.name, label: post.label }] : [];
+        }),
+      } as ExportedRouteCoverage;
+    });
+  }
   return file;
 }
 
@@ -176,18 +241,26 @@ function toExportedMunicipality(row: MunicipalityRowRecord): ExportedMunicipalit
   };
 }
 
+function mergeRows(a: TerminalRowRecord[], b?: TerminalRowRecord[]): TerminalRowRecord[] {
+  if (!b) return a;
+  const seen = new Set(a.map((r) => r.id));
+  return [...a, ...b.filter((r) => !seen.has(r.id))];
+}
+
 function toExportedStop(
   row: TerminalRowRecord,
   nameById: Map<number, string>,
+  allTerminals?: TerminalRowRecord[],
 ): ExportedStop {
+  const parentId = (row as { parent_terminal_id?: number | null }).parent_terminal_id ?? null;
+  const parent = parentId === null ? null : allTerminals?.find((r) => r.id === parentId) ?? null;
   return {
-    // The PLACE half only. A row with no comma is its own place; a terminal
-    // with no municipality exports the bare name it is stored under.
     name: barangayNameOf(row.name),
     municipality:
       row.municipality_id === null ? null : (nameById.get(row.municipality_id) ?? null),
     km_marker: row.km_marker,
     is_active: row.is_active === 1 ? 1 : 0,
+    ...(parent ? { parent_terminal: parent.name } : {}),
   };
 }
 
@@ -233,6 +306,26 @@ export type AcceptedStop = {
   km_marker: number;
   is_active: 0 | 1;
   municipalityName: string | null;
+  parentTerminalName?: string | null;
+};
+
+export type AcceptedKmPost = {
+  placeName: string;
+  placeMunicipality: string | null;
+  label: string;
+  km_marker: number;
+  is_active: 0 | 1;
+  is_primary: 0 | 1;
+};
+
+export type AcceptedRouteCoverage = {
+  name: string;
+  route_type: string;
+  originTerminal: string;
+  destinationTerminal: string;
+  is_active: 0 | 1;
+  places: string[];
+  kmPosts: { placeName: string; label: string }[];
 };
 
 /** Everything one import produced: the accepted rows and everything refused. */
@@ -242,11 +335,13 @@ export type ParsedTransfer = {
   municipalities: AcceptedMunicipality[];
   stops: AcceptedStop[];
   issues: TransferIssue[];
+  kmPosts: AcceptedKmPost[];
+  routeCoverages: AcceptedRouteCoverage[];
 };
 
 /** The whole file is unusable, so there is nothing to import at all. */
 function fatalTransfer(message: string): ParsedTransfer {
-  return { fatal: message, municipalities: [], stops: [], issues: [] };
+  return { fatal: message, municipalities: [], stops: [], issues: [], kmPosts: [], routeCoverages: [] };
 }
 
 /**
@@ -312,7 +407,67 @@ export function parseTransferFile(input: {
         )
       : readTerminals(stopsOf(file, kind), existingTerminals, issues);
 
-  return { fatal: null, municipalities, stops, issues };
+  const kmPosts = kind === 'barangay-config' ? readKmPosts(file, issues) : [];
+  const routeCoverages = kind === 'barangay-config' ? readRouteCoverages(file, issues) : [];
+  return { fatal: null, municipalities, stops, issues, kmPosts, routeCoverages };
+}
+
+function readKmPosts(file: Record<string, unknown>, issues: TransferIssue[]): AcceptedKmPost[] {
+  const value = file.km_posts;
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { issues.push({ index: 0, label: 'KM posts', message: 'The KM post list is not a list.' }); return []; }
+  const out: AcceptedKmPost[] = [];
+  value.forEach((row, i) => {
+    if (row === null || typeof row !== 'object') return;
+    const c = row as Record<string, unknown>;
+    const placeName = typeof c.place_name === 'string' ? c.place_name.trim() : '';
+    const label = typeof c.label === 'string' ? c.label.trim() : '';
+    const km = typeof c.km_marker === 'number' ? c.km_marker : NaN;
+    if (placeName === '' || label === '' || !Number.isFinite(km) || km < 0) {
+      issues.push({ index: i + 1, label: label || `KM post ${i + 1}`, message: 'That KM post is incomplete.' });
+      return;
+    }
+    out.push({
+      placeName, label, km_marker: km,
+      placeMunicipality: typeof c.place_municipality === 'string' && c.place_municipality.trim() !== '' ? (c.place_municipality as string).trim() : null,
+      is_active: c.is_active === 0 ? 0 : 1,
+      is_primary: c.is_primary === 1 ? 1 : 0,
+    });
+  });
+  return out;
+}
+
+function readRouteCoverages(file: Record<string, unknown>, issues: TransferIssue[]): AcceptedRouteCoverage[] {
+  const value = file.route_coverages;
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) { issues.push({ index: 0, label: 'Route coverages', message: 'The route coverage list is not a list.' }); return []; }
+  const out: AcceptedRouteCoverage[] = [];
+  const types = ['INNER_CITIES', 'EXPRESS', 'POINT_TO_POINT'];
+  value.forEach((row, i) => {
+    if (row === null || typeof row !== 'object') return;
+    const c = row as Record<string, unknown>;
+    const name = typeof c.name === 'string' ? c.name.trim() : '';
+    const type = typeof c.route_type === 'string' ? c.route_type : '';
+    if (name === '' || !types.includes(type)) {
+      issues.push({ index: i + 1, label: name || `Route ${i + 1}`, message: 'That route coverage is incomplete.' });
+      return;
+    }
+    out.push({
+      name, route_type: type,
+      originTerminal: typeof c.origin_terminal === 'string' ? c.origin_terminal : '',
+      destinationTerminal: typeof c.destination_terminal === 'string' ? c.destination_terminal : '',
+      is_active: c.is_active === 0 ? 0 : 1,
+      places: Array.isArray(c.places) ? (c.places as unknown[]).filter((x): x is string => typeof x === 'string') : [],
+      kmPosts: Array.isArray(c.km_posts)
+        ? (c.km_posts as Record<string, unknown>[]).flatMap((x) =>
+            typeof x?.place_name === 'string' && typeof x?.label === 'string'
+              ? [{ placeName: x.place_name as string, label: x.label as string }]
+              : [],
+          )
+        : [],
+    });
+  });
+  return out;
 }
 
 /**
@@ -437,7 +592,7 @@ function readBarangays(
         : (known.find((row2) => row2.name.toLowerCase() === municipalityName.toLowerCase())
             ?.id ?? null);
     const result = validateBarangayEditorFields(
-      { name, municipalityId, km: kmTextOf(candidate.km_marker) },
+      { name, municipalityId, km: kmTextOf(candidate.km_marker), parentTerminalId: null },
       {
         municipalities: known,
         // `terminals: []` is deliberate. This validator's own duplicate check
@@ -459,27 +614,24 @@ function readBarangays(
       });
       return;
     }
-    // The device's own duplicate, judged by NAME because an id from this file
-    // would mean nothing here.
+    // Owner Q4 duplicate on the device: same KM in same scope (name is free).
+    const parentName =
+      typeof candidate.parent_terminal === 'string' && candidate.parent_terminal.trim() !== ''
+        ? candidate.parent_terminal.trim()
+        : null;
     const duplicateInDevice = existingTerminals.some(
       (row2) =>
-        (row2.municipality_id === null ? '' : existingNameById.get(row2.municipality_id) ?? '') ===
-          municipalityName &&
-        barangayNameOf(row2.name).toLowerCase() === label.toLowerCase(),
+        row2.km_marker === result.kmStored &&
+        (row2.municipality_id === null ? null : existingNameById.get(row2.municipality_id) ?? null) === municipalityName,
     );
     const duplicateInFile = accepted.some(
-      (row2) =>
-        (row2.municipalityName ?? '') === municipalityName &&
-        row2.name.toLowerCase() === label.toLowerCase(),
+      (row2) => row2.km_marker === result.kmStored && (row2.municipalityName ?? null) === municipalityName,
     );
     if (duplicateInDevice || duplicateInFile) {
       issues.push({
         index: at,
         label,
-        message:
-          municipalityName === null
-            ? `${label} is already registered.`
-            : duplicateBarangayError(label, municipalityName),
+        message: `A place at ${formatScaled(result.kmStored as number, SCALE_KM)} KM is already registered${municipalityName ? ` in ${municipalityName}` : ''}.`,
       });
       return;
     }
@@ -488,6 +640,7 @@ function readBarangays(
       km_marker: result.kmStored as number,
       is_active: candidate.is_active === 0 ? 0 : 1,
       municipalityName,
+      parentTerminalName: parentName,
     });
   });
   return accepted;

@@ -57,6 +57,7 @@ export type BarangayEditorProps = {
 type EditorState = TerminalEditorUiState & {
   municipalityId: number | null;
   muniError: string | null;
+  parentTerminalId: number | null;
 };
 
 const SUBTITLE = 'Registers a stop and its KM marker';
@@ -103,6 +104,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
     isLoading: true,
     municipalityId: null,
     muniError: null,
+    parentTerminalId: null,
   }));
   // The two tables this screen reads for real: the picker lists the active
   // municipalities, the duplicate check and the hint read every terminal.
@@ -111,6 +113,8 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [parentTerminals, setParentTerminals] = useState<TerminalRowRecord[] | null>(null);
+  const [parentSheetOpen, setParentSheetOpen] = useState(false);
   const [focusedField, setFocusedField] = useState<'name' | 'km' | null>(null);
 
   // The loaded record — the source of the preserved columns on save (id,
@@ -139,12 +143,14 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
       // (the duplicate check, the counts, the KM context) wants THIS registry.
       fetchAllTerminals('BARANGAY'),
       fetchAllMunicipalities(),
+      fetchAllTerminals('TERMINAL'),
       id === null ? Promise.resolve(null) : fetchTerminalById(id),
     ])
-      .then(([terminalRows, municipalityRows, record]) => {
+      .then(([terminalRows, municipalityRows, parentRows, record]) => {
         if (cancelled) return;
         setTerminals(terminalRows);
         setMunicipalities(municipalityRows);
+        setParentTerminals(parentRows);
         if (id !== null) {
           // A missing terminal is an error, not a create fallback.
           if (record === null) {
@@ -165,6 +171,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
             name: fields.name,
             municipalityId: fields.municipalityId,
             km: fields.km,
+            parentTerminalId: record.parent_terminal_id ?? null,
           }));
           return;
         }
@@ -208,6 +215,11 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
     setSheetOpen(false);
   }, []);
 
+  const pickParentTerminal = useCallback((parentTerminalId: number | null) => {
+    setState((current) => ({ ...current, parentTerminalId, saveError: null }));
+    setParentSheetOpen(false);
+  }, []);
+
   const onSave = useCallback(() => {
     if (savingRef.current) return; // guard a second save in flight
     if (municipalities === null || terminals === null) return; // nothing to validate against
@@ -217,7 +229,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
     // offers is deactivated elsewhere, and a record that lands on it is one
     // the registry immediately refuses to count.
     const validation = validateBarangayEditorFields(
-      { name: state.name, municipalityId: state.municipalityId, km: state.km },
+      { name: state.name, municipalityId: state.municipalityId, km: state.km, parentTerminalId: state.parentTerminalId },
       {
         municipalities,
         terminals,
@@ -256,7 +268,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
       loaded,
     );
     const write = {
-      ...buildTerminalWrite(loaded, composed, validation.kmStored, state.municipalityId),
+      ...buildTerminalWrite(loaded, composed, validation.kmStored, state.municipalityId, state.parentTerminalId),
       // Files the record under this module, so it lists under Barangay
       // Configuration and not in the terminal registry.
       kind: 'BARANGAY' as const,
@@ -484,6 +496,29 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
                 ) : null}
               </View>
 
+              <View style={styles.fieldWrap}>
+                <Pressable
+                  testID="ab-parent-btn"
+                  onPress={() => setParentSheetOpen(true)}
+                  disabled={state.isSaving}
+                  accessibilityRole="button"
+                  accessibilityLabel={parentTerminals?.find((r) => r.id === state.parentTerminalId) ? `Terminal. ${parentTerminals.find((r) => r.id === state.parentTerminalId)?.name}. Change it.` : 'Terminal. Unassigned. Choose a terminal.'}
+                  accessibilityState={{ expanded: parentSheetOpen, disabled: state.isSaving }}
+                  style={({ pressed }) => [styles.field, pressed && styles.pressed]}
+                >
+                  <View style={styles.fieldIcon}>
+                    <Icon name="route" size={18} color={theme.accent.tertiary.onContainer} />
+                  </View>
+                  <View style={styles.fieldBody}>
+                    <Text style={styles.fieldLabel}>Terminal</Text>
+                    <Text numberOfLines={1} style={[styles.fieldValue, state.parentTerminalId === null && styles.fieldValueEmpty]}>
+                      {parentTerminals?.find((r) => r.id === state.parentTerminalId)?.name ?? 'Unassigned'}
+                    </Text>
+                  </View>
+                  <Icon name="chevronDown" size={18} color={theme.palette.onSurfaceVariant} />
+                </Pressable>
+              </View>
+
               <View testID="ab-km-wrap" style={styles.fieldWrap}>
                 <View
                   style={[
@@ -670,6 +705,51 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
                     size={18}
                     color={current ? theme.palette.onPrimaryContainer : theme.palette.onSurfaceVariant}
                   />
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </Sheet>
+      ) : null}
+
+      {parentSheetOpen ? (
+        <Sheet
+          kind="parent-terminal"
+          title="Terminal"
+          subtitle="Which terminal this place belongs to (optional)"
+          onClose={() => setParentSheetOpen(false)}
+          closeTestID="ab-parent-close"
+          fill
+        >
+          <ScrollView style={styles.pickScroll} showsVerticalScrollIndicator={false} contentContainerStyle={styles.pickList}>
+            <Pressable
+              testID="ab-parent-none"
+              onPress={() => pickParentTerminal(null)}
+              accessibilityRole="button"
+              accessibilityLabel={state.parentTerminalId === null ? 'Unassigned, currently applied' : 'Unassigned'}
+              accessibilityState={{ selected: state.parentTerminalId === null }}
+              style={({ pressed }) => [styles.pickRow, state.parentTerminalId === null && styles.pickRowCurrent, pressed && styles.pressed]}
+            >
+              <View style={styles.pickBody}>
+                <Text numberOfLines={1} style={[styles.pickName, state.parentTerminalId === null && styles.pickNameCurrent]}>Unassigned</Text>
+              </View>
+            </Pressable>
+            {(parentTerminals ?? []).map((row) => {
+              const current = row.id === state.parentTerminalId;
+              return (
+                <Pressable
+                  key={row.id}
+                  testID={`ab-parent-${row.id}`}
+                  onPress={() => pickParentTerminal(row.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={current ? `${row.name}, currently applied` : row.name}
+                  accessibilityState={{ selected: current }}
+                  style={({ pressed }) => [styles.pickRow, current && styles.pickRowCurrent, pressed && styles.pressed]}
+                >
+                  <View style={styles.pickBody}>
+                    <Text numberOfLines={1} style={[styles.pickName, current && styles.pickNameCurrent]}>{row.name}</Text>
+                  </View>
+                  <Icon name="check" size={18} color={current ? theme.palette.onPrimaryContainer : theme.palette.onSurfaceVariant} />
                 </Pressable>
               );
             })}

@@ -33,6 +33,7 @@ export type TransferRegistry = {
     municipalities: MunicipalityRowRecord[],
     stops: TerminalRowRecord[],
     now: number,
+    extra?: Parameters<typeof buildBarangayFile>[3],
   ) => TransferFile;
   /**
    * Whether an import may create the file's municipalities. False means link
