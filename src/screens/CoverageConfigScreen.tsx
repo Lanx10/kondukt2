@@ -39,7 +39,6 @@ import type {
 import {
   coverageTypeBadges,
   coveredStopsInOrder,
-  placeCountByTerminal,
   postsForPlace,
   routeTypeLabel,
 } from '../lib/routeCoverageState';
@@ -48,13 +47,12 @@ import { formatScaled, SCALE_KM } from '../lib/fareFormat';
 export type CoverageConfigScreenProps = {
   onBack: () => void;
   onOpenBarangayEditor: (barangayId: number | null) => void;
-  onOpenMunicipalityEditor: (municipalityId: number | null) => void;
-  onOpenTerminalEditor: (terminalId: number | null) => void;
 };
 
-type Tab = 'TERMINALS' | 'PLACES' | 'ROUTES';
+// Terminals are configured on their own screen — this screen covers
+// places, KM posts and routes only.
+type Tab = 'PLACES' | 'ROUTES';
 type Overlay =
-  | { kind: 'terminal'; id: number }
   | { kind: 'place'; id: number }
   | { kind: 'post'; placeId: number; postId: number | null }
   | { kind: 'postConfirm'; postId: number }
@@ -67,13 +65,11 @@ const fmtKm = (milli: number): string => `${formatScaled(milli, SCALE_KM)} KM`;
 export function CoverageConfigScreen({
   onBack,
   onOpenBarangayEditor,
-  onOpenMunicipalityEditor,
-  onOpenTerminalEditor,
 }: CoverageConfigScreenProps) {
   const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
 
-  const [tab, setTab] = useState<Tab>('TERMINALS');
+  const [tab, setTab] = useState<Tab>('PLACES');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
   const [terminals, setTerminals] = useState<TerminalRowRecord[] | null>(null);
@@ -119,11 +115,6 @@ export function CoverageConfigScreen({
   const q = query.trim().toLowerCase();
   const matchQ = (s: string) => q === '' || s.toLowerCase().includes(q);
 
-  const shownTerminals = useMemo(
-    () => byStatus((terminals ?? []).filter((t) => matchQ(t.name))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [terminals, q, status],
-  );
   const shownPlaces = useMemo(
     () => byStatus((places ?? []).filter((p) => matchQ(p.name))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -135,7 +126,6 @@ export function CoverageConfigScreen({
     [routes, q, status],
   );
 
-  const counts = placeCountByTerminal(places ?? []);
   const transfer = useConfigTransfer({
     registry: BARANGAY_REGISTRY,
     municipalities: municipalities ?? [],
@@ -161,55 +151,23 @@ export function CoverageConfigScreen({
   const body = (() => {
     if (isLoading) return <Text style={styles.dim}>Loading…</Text>;
     if (loadError) return <Text style={styles.dim}>{loadError}</Text>;
-    if (tab === 'TERMINALS') {
-      return (
-        <View style={styles.list}>
-          {shownTerminals.map((t) => (
-            <GlassCard key={t.id} cornerRadius={radius.glass} style={styles.row} onPress={() => setOverlay({ kind: 'terminal', id: t.id })} accessibilityRole="button" accessibilityLabel={`${t.name}, ${counts[t.id] ?? 0} places. Opens terminal.`}>
-              <View>
-                <Text style={styles.rowTitle}>{t.name}</Text>
-                <Text style={styles.rowValue}>{fmtKm(t.km_marker)} · {counts[t.id] ?? 0} {(counts[t.id] ?? 0) === 1 ? 'place' : 'places'} · {t.is_active === 1 ? 'ACTIVE' : 'INACTIVE'}</Text>
-              </View>
-            </GlassCard>
-          ))}
-          {shownTerminals.length === 0 ? <Text style={styles.dim}>No terminals match.</Text> : null}
-          <Pressable style={styles.cta} onPress={() => onOpenTerminalEditor(null)} accessibilityRole="button" accessibilityLabel="Add terminal">
-            <Text style={styles.ctaText}>ADD TERMINAL</Text>
-          </Pressable>
-          <Text style={styles.hint}>Terminal create/edit stays in Terminal Configuration.</Text>
-        </View>
-      );
-    }
     if (tab === 'PLACES') {
-      const grouped = new Map<string, TerminalRowRecord[]>();
-      for (const p of shownPlaces) {
-        const key = p.parent_terminal_id == null ? 'Unassigned' : termName(p.parent_terminal_id);
-        grouped.set(key, [...(grouped.get(key) ?? []), p]);
-      }
       return (
         <View style={styles.list}>
-          {[...grouped.entries()].map(([group, rows]) => (
-            <View key={group}>
-              <Text style={styles.groupHead}>{group.toUpperCase()} · {rows.length}</Text>
-              {rows.map((p) => {
-                const myPosts = postsForPlace(posts, p.id);
-                return (
-                  <GlassCard key={p.id} cornerRadius={radius.glass} style={styles.row} onPress={() => setOverlay({ kind: 'place', id: p.id })} accessibilityRole="button" accessibilityLabel={`${p.name}, ${myPosts.length} KM posts`}>
-                    <View>
-                      <Text style={styles.rowTitle}>{p.name}</Text>
-                      <Text style={styles.rowValue}>{fmtKm(p.km_marker)} · {myPosts.length} KM {(myPosts.length) === 1 ? 'post' : 'posts'} · {p.is_active === 1 ? 'ACTIVE' : 'INACTIVE'}</Text>
-                    </View>
-                  </GlassCard>
-                );
-              })}
-            </View>
-          ))}
+          {shownPlaces.map((p) => {
+            const myPosts = postsForPlace(posts, p.id);
+            return (
+              <GlassCard key={p.id} cornerRadius={radius.glass} style={styles.row} onPress={() => setOverlay({ kind: 'place', id: p.id })} accessibilityRole="button" accessibilityLabel={`${p.name}, ${myPosts.length} KM posts`}>
+                <View>
+                  <Text style={styles.rowTitle}>{p.name}</Text>
+                  <Text style={styles.rowValue}>{fmtKm(p.km_marker)} · {myPosts.length} KM {(myPosts.length) === 1 ? 'post' : 'posts'} · {p.is_active === 1 ? 'ACTIVE' : 'INACTIVE'}</Text>
+                </View>
+              </GlassCard>
+            );
+          })}
           {shownPlaces.length === 0 ? <Text style={styles.dim}>No places match.</Text> : null}
           <Pressable style={styles.cta} onPress={() => onOpenBarangayEditor(null)} accessibilityRole="button" accessibilityLabel="Add place">
             <Text style={styles.ctaText}>ADD PLACE</Text>
-          </Pressable>
-          <Pressable style={styles.secondary} onPress={() => onOpenMunicipalityEditor(null)} accessibilityRole="button" accessibilityLabel="Add municipality">
-            <Text style={styles.secondaryText}>ADD MUNICIPALITY</Text>
           </Pressable>
         </View>
       );
@@ -233,16 +191,15 @@ export function CoverageConfigScreen({
   })();
 
   const placeTarget = overlay?.kind === 'place' ? (places ?? []).find((p) => p.id === overlay.id) : undefined;
-  const terminalTarget = overlay?.kind === 'terminal' ? (terminals ?? []).find((t) => t.id === overlay.id) : undefined;
   const routeTarget = overlay?.kind === 'routeDetail' ? (routes ?? []).find((r) => r.id === overlay.id) : undefined;
 
   return (
     <View style={styles.root}>
-      <SectionChrome title="Terminal & Route Coverage" subtitle={isLoading ? 'Loading' : `${terminals?.length ?? 0} terminals · ${places?.length ?? 0} places · ${routes.length} routes`} onBack={onBack} insets={insets} backLabel="Back to settings">
+      <SectionChrome title="Terminal & Route Coverage" subtitle={isLoading ? 'Loading' : `${places?.length ?? 0} places · ${routes.length} routes`} onBack={onBack} insets={insets} backLabel="Back to settings">
         <ScrollView contentContainerStyle={[styles.column, { paddingBottom: insets.bottom + space(8) }]} keyboardShouldPersistTaps="handled">
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           <View style={styles.segment}>
-            {([['TERMINALS', 'Terminals'], ['PLACES', 'Places & KM Posts'], ['ROUTES', 'Routes']] as [Tab, string][]).map(([key, label]) => (
+            {([['PLACES', 'Places & KM Posts'], ['ROUTES', 'Routes']] as [Tab, string][]).map(([key, label]) => (
               <Pressable key={key} style={[styles.segBtn, tab === key && styles.segBtnOn]} onPress={() => setTab(key)} accessibilityRole="tab" accessibilityState={{ selected: tab === key }} accessibilityLabel={label}>
                 <Text style={[styles.segText, tab === key && styles.segTextOn]}>{label}</Text>
               </Pressable>
@@ -251,8 +208,8 @@ export function CoverageConfigScreen({
           <ConfigSearchRow
             value={query}
             onChangeText={setQuery}
-            placeholder={tab === 'TERMINALS' ? 'Terminal name' : tab === 'PLACES' ? 'Place name' : 'Route name or type'}
-            accessibilityLabel={tab === 'TERMINALS' ? 'Search terminals' : tab === 'PLACES' ? 'Search places' : 'Search routes'}
+            placeholder={tab === 'PLACES' ? 'Place name' : 'Route name or type'}
+            accessibilityLabel={tab === 'PLACES' ? 'Search places' : 'Search routes'}
             transferLabel="Import / Export"
             transferTestID="cov-transfer"
             onOpenTransfer={() => setOverlay({ kind: 'transfer' })}
@@ -268,31 +225,8 @@ export function CoverageConfigScreen({
         </ScrollView>
       </SectionChrome>
 
-      {overlay?.kind === 'terminal' && terminalTarget ? (
-        <Sheet kind="cov-terminal" title={terminalTarget.name} subtitle={`${fmtKm(terminalTarget.km_marker)} · ${counts[terminalTarget.id] ?? 0} places`} onClose={() => setOverlay(null)}>
-          <View style={styles.sheetBody}>
-            <Text style={styles.sheetLabel}>PLACES</Text>
-            {(places ?? []).filter((p) => p.parent_terminal_id === terminalTarget.id).map((p) => (
-              <Pressable key={p.id} onPress={() => setOverlay({ kind: 'place', id: p.id })} accessibilityRole="button" accessibilityLabel={`Open ${p.name}`}>
-                <Text style={styles.sheetRow}>{p.name} · {fmtKm(p.km_marker)}</Text>
-              </Pressable>
-            ))}
-            {(places ?? []).filter((p) => p.parent_terminal_id === terminalTarget.id).length === 0 ? <Text style={styles.dim}>No places assigned.</Text> : null}
-            <Text style={styles.sheetLabel}>ROUTES</Text>
-            {routes.filter((r) => r.origin_terminal_id === terminalTarget.id || r.destination_terminal_id === terminalTarget.id).map((r) => (
-              <Pressable key={r.id} onPress={() => setOverlay({ kind: 'routeDetail', id: r.id })} accessibilityRole="button" accessibilityLabel={`Open route ${r.name}`}>
-                <Text style={styles.sheetRow}>{r.name} · {routeTypeLabel(r.route_type)}</Text>
-              </Pressable>
-            ))}
-            <Pressable style={styles.cta} onPress={() => { setOverlay(null); onOpenTerminalEditor(terminalTarget.id); }} accessibilityRole="button" accessibilityLabel="Edit terminal">
-              <Text style={styles.ctaText}>EDIT TERMINAL</Text>
-            </Pressable>
-          </View>
-        </Sheet>
-      ) : null}
-
       {overlay?.kind === 'place' && placeTarget ? (
-        <Sheet kind="cov-place" title={placeTarget.name} subtitle={`${placeTarget.parent_terminal_id == null ? 'Unassigned' : termName(placeTarget.parent_terminal_id)} · ${fmtKm(placeTarget.km_marker)} · ${placeTarget.is_active === 1 ? 'ACTIVE' : 'INACTIVE'}`} onClose={() => setOverlay(null)}>
+        <Sheet kind="cov-place" title={placeTarget.name} subtitle={`${fmtKm(placeTarget.km_marker)} · ${placeTarget.is_active === 1 ? 'ACTIVE' : 'INACTIVE'}`} onClose={() => setOverlay(null)}>
           <View style={styles.sheetBody}>
             <Text style={styles.sheetLabel}>KM POSTS</Text>
             {postsForPlace(posts, placeTarget.id).map((post) => (
@@ -447,6 +381,11 @@ function RouteCoverageSheet({ route, terminals, places, posts, initialPlaceIds, 
     setPlaceIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
     setPostIds((cur) => cur.filter((pid) => posts.find((p) => p.id === pid)?.place_id !== id || placeIds.includes(id)));
   };
+  const allPlacesOn = places.length > 0 && places.every((p) => placeIds.includes(p.id));
+  const toggleAllPlaces = () => {
+    setPlaceIds(allPlacesOn ? [] : places.map((p) => p.id));
+    if (allPlacesOn) setPostIds([]);
+  };
   const togglePost = (id: number) => setPostIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
   const save = async () => {
@@ -461,7 +400,7 @@ function RouteCoverageSheet({ route, terminals, places, posts, initialPlaceIds, 
   };
 
   return (
-    <Sheet kind="cov-route-edit" title={route ? 'Edit route coverage' : 'Add route coverage'} subtitle="Group the places this route covers, then tag its type" onClose={onClose}>
+    <Sheet kind="cov-route-edit" title={route ? 'Edit route coverage' : 'Add route coverage'} subtitle="Choose the places this route covers, then tag its type" onClose={onClose}>
       <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
         <View style={styles.sheetBody}>
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -491,6 +430,9 @@ function RouteCoverageSheet({ route, terminals, places, posts, initialPlaceIds, 
               </Pressable>
             ))}
           </View>
+          <Pressable onPress={toggleAllPlaces} accessibilityRole="checkbox" accessibilityState={{ checked: allPlacesOn }} accessibilityLabel="Cover all places">
+            <Text style={styles.sheetLabel}>{allPlacesOn ? '☑' : '☐'} COVER ALL PLACES · {places.length}</Text>
+          </Pressable>
           <Text style={styles.fieldLabel}>COVERED PLACES</Text>
           {places.map((p) => (
             <Pressable key={p.id} onPress={() => togglePlace(p.id)} accessibilityRole="checkbox" accessibilityState={{ checked: placeIds.includes(p.id) }} accessibilityLabel={`Cover place ${p.name}`}>
@@ -532,7 +474,6 @@ const makeStyles = (theme: KonduktTheme) =>
     row: { padding: space(3) },
     rowTitle: { ...type.titleMedium, color: theme.palette.onSurface },
     rowValue: { ...type.bodySmall, color: theme.palette.onSurfaceVariant },
-    groupHead: { ...type.labelLarge, color: theme.palette.onSurfaceVariant, marginTop: space(2) },
     cta: { backgroundColor: theme.palette.primary, borderRadius: radius.full, paddingVertical: space(3), alignItems: 'center', marginTop: space(2) },
     ctaText: { ...type.labelLarge, color: theme.palette.onPrimary },
     secondary: { borderWidth: 1, borderColor: theme.palette.outline, borderRadius: radius.full, paddingVertical: space(2.5), alignItems: 'center', marginTop: space(2) },

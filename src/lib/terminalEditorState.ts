@@ -487,7 +487,7 @@ export function barangayEditorHint(
   },
 ): string {
   if (fields.municipalityId === null) {
-    return 'Choose a municipality to see the KM markers registered in it.';
+    return 'Registered KM is used for pricing. Add KM posts for intermediate stops.';
   }
   const municipality =
     context.municipalities.find((row) => row.id === fields.municipalityId) ?? null;

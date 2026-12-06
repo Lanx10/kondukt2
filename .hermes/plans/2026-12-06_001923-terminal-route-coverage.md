@@ -576,3 +576,15 @@ Additional defaults taken (say if any is wrong): municipality CRUD reachable fro
 *Plan by inspection of: `src/data/{schema,konduktStore,tripTicketsStore}.ts`, `src/lib/{storeSchema,barangayConfigState,terminalConfigState,terminalEditorState,addTicketFare,transferState,transferRegistry,transferPdf,useConfigTransfer,barangayPickerState,seedData}.ts`, `src/screens/{BarangayConfigScreen,BarangayEditor,TerminalConfigScreen,TerminalEditorScreen,SettingsScreen,HomeScreen}.tsx`, `App.tsx`, `eslint.config.js`, `package.json`. No files were changed in producing this plan.*
 
 ...[truncated 10316 chars]
+
+
+## 9. Owner correction — flat places, no terminal/municipality grouping (latest, overrides §5
+
+Latest owner instructions supersede the earlier grouping design:
+
+- **Terminals are not repeated here.** The separate Terminal Configuration screen owns terminal create/edit; Coverage screen has only **Places & KM Posts** and **Routes** tabs.
+- **Places are flat.** No barangay/municipality grouping in the Places list. A place is just a place with a registered KM and optional KM posts.
+- **Route coverage covers places directly.** The Routes sheet offers **COVER ALL PLACES** plus a flat per-place checkbox list and per-KM-post checkboxes. No municipality intermediate step.
+- Place editor hides the municipality and terminal pickers; those links remain stored for existing rows and are never cleared. New places can be saved unlinked.
+
+No schema change. Data relationships stay additive and non-destructive.

@@ -19,8 +19,8 @@ function check(name: string, actual: unknown, expected: unknown) {
   console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${ok ? '' : `\n  expected ${JSON.stringify(expected)}\n  actual   ${JSON.stringify(actual)}`}`);
 }
 
-const term = (id: number, name: string): TerminalRowRecord =>
-  ({ id, name, km_marker: id * 1000, is_active: 1, municipality_id: null, kind: 'TERMINAL', parent_terminal_id: null }) as TerminalRowRecord;
+const term = (id: number, name: string, municipalityId: number | null = null, parent: number | null = null): TerminalRowRecord =>
+  ({ id, name, km_marker: id * 1000, is_active: 1, municipality_id: municipalityId, kind: municipalityId === null && parent === null ? 'TERMINAL' : 'BARANGAY', parent_terminal_id: parent }) as TerminalRowRecord;
 const place = (id: number, parent: number | null, km: number): TerminalRowRecord =>
   ({ id, name: `Place ${id}`, km_marker: km, is_active: 1, municipality_id: 1, kind: 'BARANGAY', parent_terminal_id: parent }) as TerminalRowRecord;
 const post = (id: number, placeId: number, km: number, primary: number): PlaceKmPostRowRecord =>
@@ -59,3 +59,4 @@ check('P2P with no posts covered is empty stops', coveredStopsInOrder({ coverage
 
 console.log(failures === 0 ? '\nall passed' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);
+

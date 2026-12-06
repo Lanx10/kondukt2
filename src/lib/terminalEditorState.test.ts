@@ -447,7 +447,7 @@ const hintCtx = { municipalities: bMunis, terminals: bTerminals };
 check(
   'before a municipality it asks for one',
   barangayEditorHint(fields('Bagong', null, '233.8'), hintCtx),
-  'Choose a municipality to see the KM markers registered in it.',
+  'Registered KM is used for pricing. Add KM posts for intermediate stops.',
 );
 check(
   'with no name it shows the destination, and an empty municipality says so',

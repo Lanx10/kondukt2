@@ -148,7 +148,7 @@ type SectionKey = keyof typeof SECTIONS | OpenRoute;
    // mode; the id is set by the Barangay Configuration screen's add/edit
    // actions, exactly like the terminal editor's.
    let [barangayEditorId, setBarangayEditorId] = _react.useState<number | null>(null);
-   let [municipalityEditorId, setMunicipalityEditorId] = _react.useState<number | null>(null);
+   let [municipalityEditorId] = _react.useState<number | null>(null);
    // The one-shot trip-ended signal: set by Current Trip, shown once by
    // History, cleared when History closes so it can never replay.
    let [tripEndedMessage, setTripEndedMessage] = _react.useState<string | null>(null);
@@ -745,14 +745,6 @@ type SectionKey = keyof typeof SECTIONS | OpenRoute;
        onOpenBarangayEditor: (barangayId: any) => {
          setBarangayEditorId(barangayId);
          setOpen('barangayEditor');
-       },
-       onOpenMunicipalityEditor: (municipalityId: any) => {
-         setMunicipalityEditorId(municipalityId);
-         setOpen('municipalityEditor');
-       },
-       onOpenTerminalEditor: (terminalId: any) => {
-         setTerminalEditorId(terminalId);
-         setOpen('terminalEditor');
        }
      });
    }
