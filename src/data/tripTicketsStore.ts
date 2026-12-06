@@ -1808,6 +1808,7 @@ export async function getDefaultDatabase(): Promise<SQLite.SQLiteDatabase> {
   return openDatabase();
 }
 
+
 /**
  * Resolves the trip a "Tickets" entry point should open: the active trip when
  * one is running, otherwise the most recently started trip on file. Null when

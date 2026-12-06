@@ -304,7 +304,7 @@ type SectionKey = keyof typeof SECTIONS | OpenRoute;
          state: "error",
          eyebrow: "RECORDS UNAVAILABLE",
          title: "Could not read the saved records",
-         body: "Nothing was lost. The trip and ticket records are still on this device, and reading them again is safe.",
+         body: snapshot.errorMessage ? String(snapshot.errorMessage) : "Nothing was lost. The trip and ticket records are still on this device, and reading them again is safe.",
          actions: [{
            label: 'Read records again',
            onPress: () => setOpen(null)
