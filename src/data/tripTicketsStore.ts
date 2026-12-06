@@ -572,14 +572,18 @@ async function openHandle(): Promise<SQLite.SQLiteDatabase | null> {
 /** The live column names of the tables the migrations touch. */
 async function schemaColumns(
   opened: SQLite.SQLiteDatabase,
-): Promise<{ trips: string[]; terminals: string[] }> {
+): Promise<{ trips: string[]; terminals: string[]; tables: string[] }> {
   const columnsOf = async (table: string) => {
     const rows = await opened.getAllAsync<{ name?: string }>(`PRAGMA table_info(${table})`);
     return (rows ?? []).map((row) => row?.name).filter((name): name is string => !!name);
   };
+  const tables = await opened.getAllAsync<{ name?: string }>(
+    "SELECT name FROM sqlite_master WHERE type = 'table'",
+  );
   return {
     trips: await columnsOf('trips'),
     terminals: await columnsOf('terminals'),
+    tables: (tables ?? []).map((row) => row?.name).filter((name): name is string => !!name),
   };
 }
 
@@ -644,6 +648,13 @@ export async function seedIfEmpty(
   // rebuild rule applies — terminal rows belong to the Settings screen that
   // has not shipped, so nothing real is lost.
   if (seeded?.value === SEEDED_VERSION) {
+    // A stamp can lie: a web/browser database that was stamped current before
+    // an additive migration finished still needs the missing columns. Repair
+    // from the live schema before trusting the stamp; a complete schema plans
+    // nothing, so this costs two PRAGMA reads and touches no data.
+    const columns = await schemaColumns(opened);
+    const repair = upgradeStatements({ seeded: SEEDED_VERSION, columns });
+    for (const statement of repair) await opened.execAsync(statement);
     // Demo datasets written before the numbering fix carry duplicates the old
     // `MAX(id) + 1` rule minted (the seed rows already used 6, 5 and 4), and
     // trip_number is what History prints and searches by. One-time cleanup,

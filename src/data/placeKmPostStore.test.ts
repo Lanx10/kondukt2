@@ -11,6 +11,7 @@ import {
   saveTerminal,
   saveRouteCoverage,
   fetchRouteCoverages,
+  seedIfEmpty,
 } from './tripTicketsStore';
 
 function shim(db: DatabaseSync) {
@@ -90,4 +91,24 @@ async function main() {
   assert.equal(routes.length, 1);
   console.log('\nall passed');
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+
+/** A browser DB stamped v7 but missing the v7 column must self-repair, no data loss. */
+async function stampedButBehindSchema() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(BOOTSTRAP_SQL);
+  db.exec('ALTER TABLE terminals DROP COLUMN parent_terminal_id');
+  db.exec('ALTER TABLE trips DROP COLUMN route_coverage_id');
+  db.exec(`INSERT INTO terminals (id, name, km_marker, is_active, kind) VALUES (77,'Existing terminal',228000,1,'TERMINAL')`);
+  db.exec(`INSERT INTO trips (id, trip_number, origin_location_snapshot, destination_location_snapshot, started_at, distance_km_milli, status, uses_sctex)
+           VALUES (55,'#55','from','to',1000,1000,'ACTIVE',0)`);
+  db.exec(`INSERT INTO meta (key, value) VALUES ('seeded', 'v7')`);
+  await seedIfEmpty(shim(db), { demo: false });
+  const cols = db.prepare('PRAGMA table_info(terminals)').all() as { name: string }[];
+  assert.ok(cols.some((c) => c.name === 'parent_terminal_id'), 'parent column restored on a stamped-v7 database');
+  const tripCols = db.prepare('PRAGMA table_info(trips)').all() as { name: string }[];
+  assert.ok(tripCols.some((c) => c.name === 'route_coverage_id'), 'trip route link restored');
+  assert.equal((db.prepare('SELECT name FROM terminals WHERE id = 77').get() as any).name, 'Existing terminal', 'existing terminal preserved');
+  assert.equal((db.prepare('SELECT trip_number FROM trips WHERE id = 55').get() as any).trip_number, '#55', 'existing trip preserved');
+  console.log('\nstamped-behind-schema passed');
+}
+main().then(stampedButBehindSchema).catch((e) => { console.error(e); process.exit(1); });

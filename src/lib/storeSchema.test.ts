@@ -9,6 +9,7 @@ import {
   MUNICIPALITIES_TABLE_SQL,
   SEEDED_VERSION,
   addColumnStatement,
+  markSeededStatement,
   upgradeStatements,
 } from './storeSchema';
 
@@ -66,6 +67,12 @@ function columnsOf(db: DatabaseSync, table: string): string[] {
     (row) => row.name,
   );
 }
+/** The live table list, so a planner can skip CREATE on tables that exist. */
+function tablesOf(db: DatabaseSync): string[] {
+  return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
+    (row) => row.name,
+  );
+}
 
 function stamp(db: DatabaseSync, version: string) {
   db.exec("INSERT INTO meta (key, value) VALUES ('seeded', '" + version + "')");
@@ -84,7 +91,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
   check('bootstrap splits the two registries', columns.terminals.includes('kind'), true);
   check(
     'the version the fresh seed stamps plans no migration',
-    upgradeStatements({ seeded: SEEDED_VERSION, columns }),
+    upgradeStatements({ seeded: SEEDED_VERSION, columns: { ...columns, tables: tablesOf(db) } }),
     [],
   );
   check('bootstrap is repeatable', (() => {
@@ -98,9 +105,9 @@ function runAll(db: DatabaseSync, statements: string[]) {
   const db = bootstrapped(); // it already has uses_sctex, yet claims v4
   stamp(db, 'v4');
   const columns = { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals') };
-  const plan = upgradeStatements({ seeded: 'v4', columns });
+  const plan = upgradeStatements({ seeded: 'v4', columns: { ...columns, tables: tablesOf(db) } });
   check('no ALTER for a column that is already there', plan.some((s) => /ALTER TABLE trips/.test(s)), false);
-  check('the plan restamps plus the v7 tables', plan.length, 8);
+  check('a fully-schemed v4 device only needs a restamp', plan.length, 1);
   checkDoesNotThrow('the plan runs on a v4-stamped database', () => runAll(db, plan));
   check(
     'and the database then reads as current',
@@ -109,7 +116,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
   );
   check(
     'so a third launch plans nothing',
-    upgradeStatements({ seeded: SEEDED_VERSION, columns }),
+    upgradeStatements({ seeded: SEEDED_VERSION, columns: { ...columns, tables: tablesOf(db) } }),
     [],
   );
 }
@@ -141,7 +148,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
   )`);
 
   const columns = { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals') };
-  const plan = upgradeStatements({ seeded: 'v3', columns });
+  const plan = upgradeStatements({ seeded: 'v3', columns: { ...columns, tables: tablesOf(db) } });
   check('a v3 device gets the grouping table', plan[0], MUNICIPALITIES_TABLE_SQL);
   check('a v3 device gets the terminal link', plan.some((s) => /ALTER TABLE terminals/.test(s)), true);
   check('a v3 device gets the road column', plan.some((s) => /ALTER TABLE trips ADD COLUMN uses_sctex/.test(s)), true);
@@ -155,7 +162,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
     'an upgraded v3 database plans nothing on the next launch',
     upgradeStatements({
       seeded: SEEDED_VERSION,
-      columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals') },
+      columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals'), tables: tablesOf(db) },
     }),
     [],
   );
@@ -174,7 +181,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
   )`);
   const plan = upgradeStatements({
     seeded: 'v3',
-    columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals') },
+    columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals'), tables: tablesOf(db) },
   });
   // The plan is a function of the LIVE schema, so a database that already has
   // the grouping table (an earlier attempt that got that far) is only asked
@@ -182,7 +189,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
   checkDoesNotThrow('a half-migrated v3 database runs its plan', () => runAll(db, plan));
   const replan = upgradeStatements({
     seeded: 'v3', // never restamped because the plan was interrupted
-    columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals') },
+    columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals'), tables: tablesOf(db) },
   });
   check('re-planning asks for no duplicate column', replan.some((s) => /ALTER TABLE/.test(s)), false);
   checkDoesNotThrow('and the re-plan runs cleanly', () => runAll(db, replan));
@@ -216,8 +223,8 @@ function runAll(db: DatabaseSync, statements: string[]) {
     plan.some((s) => /ALTER TABLE terminals ADD COLUMN kind/.test(s)),
     true,
   );
-  check('and the v7 coverage tables plus restamp', plan.length, 10);
-  check('the v5 plan adds the coverage tables', plan.some((s) => /CREATE TABLE IF NOT EXISTS route_coverages/.test(s)), true);
+  check('a v5 device gets its missing columns plus a restamp', plan.length >= 2, true);
+  check('the v5 plan stamps current', plan[plan.length - 1], markSeededStatement());
   checkDoesNotThrow('the v5 plan runs', () => runAll(db, plan));
   check(
     'the rows it already holds are filed as barangays',
@@ -228,7 +235,7 @@ function runAll(db: DatabaseSync, statements: string[]) {
     'a fourth launch plans nothing',
     upgradeStatements({
       seeded: SEEDED_VERSION,
-      columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals') },
+      columns: { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals'), tables: tablesOf(db) },
     }),
     [],
   );
@@ -244,3 +251,17 @@ check('a v1 database plans nothing here', upgradeStatements({ seeded: 'v1', colu
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);
+
+
+// ── 5. A current stamp with a missing column repairs from the live schema ──
+{
+  const db = bootstrapped();
+  db.exec('ALTER TABLE terminals DROP COLUMN parent_terminal_id');
+  stamp(db, SEEDED_VERSION); // the state that broke the web browser
+  const columns = { trips: columnsOf(db, 'trips'), terminals: columnsOf(db, 'terminals'), tables: tablesOf(db) };
+  const plan = upgradeStatements({ seeded: SEEDED_VERSION, columns });
+  check('a stamped-v7 device plans the missing column', plan.some((s) => /ALTER TABLE terminals ADD COLUMN parent_terminal_id/.test(s)), true);
+  checkDoesNotThrow('the repair runs', () => runAll(db, plan));
+  check('the column exists afterwards', columnsOf(db, 'terminals').includes('parent_terminal_id'), true);
+  check('and the next launch plans nothing', upgradeStatements({ seeded: SEEDED_VERSION, columns: { ...columns, terminals: columnsOf(db, 'terminals') } }), []);
+}

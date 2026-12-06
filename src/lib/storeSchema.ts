@@ -223,6 +223,9 @@ export function markSeededStatement(version: string = SEEDED_VERSION) {
 export type SchemaColumns = {
   trips: readonly string[];
   terminals: readonly string[];
+  /** Present table names, when the caller can read them. Optional for callers
+   * that only plan a column repair; absent means "assume present". */
+  tables?: readonly string[];
 };
 
 /**
@@ -240,14 +243,23 @@ export function upgradeStatements(input: {
   columns: SchemaColumns;
 }): string[] {
   const { seeded, columns } = input;
-  if (seeded === SEEDED_VERSION) return [];
-  if (seeded !== 'v3' && seeded !== 'v4' && seeded !== 'v5' && seeded !== 'v6') return [];
+  const hasTable = (name: string) => !columns.tables || columns.tables.includes(name);
+  // The stamp is an optimization, not the truth: a device can be stamped
+  // current while a partially applied migration left a column missing (that
+  // is exactly the web install that reported "table terminals has no column
+  // ..." after the v7 update). Plan from the LIVE columns for a current stamp
+  // too — every statement here is CREATE IF NOT EXISTS or guarded ADD COLUMN,
+  // so a complete schema still plans an empty list and keeps its data.
+  if (
+    seeded !== SEEDED_VERSION &&
+    seeded !== 'v3' && seeded !== 'v4' && seeded !== 'v5' && seeded !== 'v6'
+  ) return [];
 
   const statements: string[] = [];
   if (seeded === 'v3') {
     // v4: municipalities plus the terminal link column, without touching the
     // trips or ledger tables a device may already carry.
-    statements.push(MUNICIPALITIES_TABLE_SQL);
+    if (!hasTable('municipalities')) statements.push(MUNICIPALITIES_TABLE_SQL);
     const link = addColumnStatement(
       'terminals',
       'municipality_id',
@@ -290,7 +302,7 @@ export function upgradeStatements(input: {
   // v7: Terminal → Places → KM Posts + named route coverages. Additive only;
   // existing rows keep NULL parent / NULL route link. No backfill of posts or
   // routes — owner creates them through the coverage UI.
-  statements.push(ROUTE_COVERAGES_TABLE_SQL);
+  if (!hasTable('route_coverages')) statements.push(ROUTE_COVERAGES_TABLE_SQL);
   const parent = addColumnStatement(
     'terminals',
     'parent_terminal_id',
@@ -304,14 +316,17 @@ export function upgradeStatements(input: {
     const stmt = addColumnStatement('trips', col, def, columns.trips);
     if (stmt) statements.push(stmt);
   }
-  statements.push(
-    PLACE_KM_POSTS_TABLE_SQL,
-    PLACE_KM_POSTS_INDEX_SQL,
-    ROUTE_COVERAGE_PLACES_TABLE_SQL,
-    ROUTE_COVERAGE_PLACES_INDEX_SQL,
-    ROUTE_COVERAGE_KM_POSTS_TABLE_SQL,
-    ROUTE_COVERAGE_KM_POSTS_INDEX_SQL,
-  );
-  statements.push(markSeededStatement());
+  if (!hasTable('place_km_posts')) {
+    statements.push(PLACE_KM_POSTS_TABLE_SQL, PLACE_KM_POSTS_INDEX_SQL);
+  }
+  if (!hasTable('route_coverage_places')) {
+    statements.push(ROUTE_COVERAGE_PLACES_TABLE_SQL, ROUTE_COVERAGE_PLACES_INDEX_SQL);
+  }
+  if (!hasTable('route_coverage_km_posts')) {
+    statements.push(ROUTE_COVERAGE_KM_POSTS_TABLE_SQL, ROUTE_COVERAGE_KM_POSTS_INDEX_SQL);
+  }
+  // Always restamp a stale version, even when the schema was already current:
+  // otherwise every launch replans the same work and the stamp never converges.
+  if (statements.length > 0 || seeded !== SEEDED_VERSION) statements.push(markSeededStatement());
   return statements;
 }
