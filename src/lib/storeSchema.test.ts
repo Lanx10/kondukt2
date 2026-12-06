@@ -246,7 +246,7 @@ check('a missing column gets an ALTER', addColumnStatement('trips', 'uses_sctex'
 check('a present column gets nothing', addColumnStatement('trips', 'uses_sctex', 'INTEGER NOT NULL DEFAULT 0', ['id', 'uses_sctex']), null);
 
 // ── 7. Unknown / unstamped databases are the caller's rebuild case ─────────
-check('an unstamped database plans nothing here', upgradeStatements({ seeded: null, columns: { trips: [], terminals: [] } }), []);
+check('an unstamped database plans a schema repair', upgradeStatements({ seeded: null, columns: { trips: [], terminals: [] } }).some((s) => /ALTER TABLE terminals ADD COLUMN parent_terminal_id/.test(s)), true);
 check('a v1 database plans nothing here', upgradeStatements({ seeded: 'v1', columns: { trips: [], terminals: [] } }), []);
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} FAILED`);

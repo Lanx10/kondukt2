@@ -250,8 +250,12 @@ export function upgradeStatements(input: {
   // ..." after the v7 update). Plan from the LIVE columns for a current stamp
   // too — every statement here is CREATE IF NOT EXISTS or guarded ADD COLUMN,
   // so a complete schema still plans an empty list and keeps its data.
+  // Unknown versions (including an unstamped browser database from before
+  // the stamp existed) still get a repair: the live schema is what matters,
+  // and every statement below is guarded. Only unrecognized *stamped*
+  // versions are left alone — guessing at their history would be worse.
   if (
-    seeded !== SEEDED_VERSION &&
+    seeded !== null && seeded !== SEEDED_VERSION &&
     seeded !== 'v3' && seeded !== 'v4' && seeded !== 'v5' && seeded !== 'v6'
   ) return [];
 

@@ -647,14 +647,14 @@ export async function seedIfEmpty(
   // v3 adds `terminals` (Add-trip reads its route options from here); the same
   // rebuild rule applies — terminal rows belong to the Settings screen that
   // has not shipped, so nothing real is lost.
+  // Repair before ANY branch: the stamp can be absent (web/browser database
+  // written before the stamp) or lie (stamped current with a half-applied
+  // migration). Plan from the LIVE schema; a complete schema plans nothing.
+  const columns = await schemaColumns(opened);
+  const repair = upgradeStatements({ seeded: seeded?.value ?? null, columns });
+  for (const statement of repair) await opened.execAsync(statement);
+
   if (seeded?.value === SEEDED_VERSION) {
-    // A stamp can lie: a web/browser database that was stamped current before
-    // an additive migration finished still needs the missing columns. Repair
-    // from the live schema before trusting the stamp; a complete schema plans
-    // nothing, so this costs two PRAGMA reads and touches no data.
-    const columns = await schemaColumns(opened);
-    const repair = upgradeStatements({ seeded: SEEDED_VERSION, columns });
-    for (const statement of repair) await opened.execAsync(statement);
     // Demo datasets written before the numbering fix carry duplicates the old
     // `MAX(id) + 1` rule minted (the seed rows already used 6, 5 and 4), and
     // trip_number is what History prints and searches by. One-time cleanup,
@@ -664,17 +664,7 @@ export async function seedIfEmpty(
     return;
   }
   if (seeded?.value === 'v3' || seeded?.value === 'v4' || seeded?.value === 'v5' || seeded?.value === 'v6') {
-    // Additive, and every statement is planned against the columns the file
-    // actually has (`storeSchema.test.ts` runs this plan on a real SQLite).
-    const columns = await schemaColumns(opened);
-    console.log('[db] migrate from', seeded.value, JSON.stringify(columns));
-    const plan = upgradeStatements({ seeded: seeded.value, columns });
-    console.log('[db] plan', JSON.stringify(plan));
-    for (const statement of plan) {
-      await opened.execAsync(statement);
-      console.log('[db] ran', statement.slice(0, 48));
-    }
-    console.log('[db] migrate done');
+    // The plan above already added what was missing and restamped the file.
     return;
   }
 
@@ -691,6 +681,22 @@ export async function seedIfEmpty(
   // `BOOTSTRAP_SQL`, so the current stamp is the whole of its migration and no
   // row is inserted. v1/v2 are left exactly as they are rather than stamped
   // current behind a schema that was never verified.
+  if (!seeded) {
+    // A web database written before the stamp can already hold real rows.
+    // Never reseed over them: the demo insert uses fixed ids and would fail on
+    // a UNIQUE conflict, and overwriting a driver's ledger is not a migration.
+    const existing = await opened.getFirstAsync<{ n: number }>(
+      'SELECT (SELECT COUNT(*) FROM trips) + (SELECT COUNT(*) FROM terminals) + (SELECT COUNT(*) FROM passenger_transactions) AS n',
+    );
+    if ((existing?.n ?? 0) > 0) {
+      await opened.runAsync(
+        'INSERT INTO meta (key, value) VALUES (?, ?)',
+        'seeded',
+        SEEDED_VERSION,
+      );
+      return;
+    }
+  }
   if (!demo) {
     if (!seeded) {
       await opened.runAsync(
