@@ -10,6 +10,11 @@
  */
 
 import {
+  APK_UPDATE_USER_AGENT,
+  latestReleaseApiUrl,
+  latestReleaseRequestHeaders,
+} from './apkUpdateConfig';
+import {
   classifyApkError,
   compareSemver,
   formatBytes,
@@ -375,6 +380,15 @@ check('sanitize strips path', sanitizeApkFileName('../../evil/../kondukt.apk'), 
 check('sanitize strips weird chars', sanitizeApkFileName('a b;c.apk'), 'a_b_c.apk');
 check('sanitize appends .apk', sanitizeApkFileName('payload'), 'payload.apk');
 check('sanitize leading dots', sanitizeApkFileName('...hidden.apk'), 'hidden.apk');
+
+// ── release-check request headers ──────────────────────────────────────────
+// GitHub rejects API requests with no User-Agent header (403 "Request
+// forbidden by administrative rules"). The release check must always send
+// one explicitly rather than relying on the native HTTP stack to add it.
+check('latest release url', latestReleaseApiUrl(), 'https://api.github.com/repos/Lanx10/kondukt2/releases/latest');
+check('release check sends Accept', latestReleaseRequestHeaders().Accept, 'application/vnd.github+json');
+check('release check sends a User-Agent', latestReleaseRequestHeaders()['User-Agent'], APK_UPDATE_USER_AGENT);
+check('release check User-Agent is non-empty', APK_UPDATE_USER_AGENT.trim().length > 0, true);
 
 console.log(failures === 0 ? '\nall passed' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

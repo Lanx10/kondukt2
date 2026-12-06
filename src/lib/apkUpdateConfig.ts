@@ -32,6 +32,27 @@ export function latestReleaseApiUrl(): string {
 }
 
 /**
+ * User-Agent sent on every release-check request. GitHub rejects API
+ * requests that carry no User-Agent header at all (403 "Request forbidden
+ * by administrative rules"), and whether the native HTTP stack adds one is
+ * not something the app controls — so the check sends its own explicitly.
+ */
+export const APK_UPDATE_USER_AGENT = 'Kondukt/1.0.4 (+https://github.com/Lanx10/kondukt2)';
+
+/**
+ * Headers for the "what is the latest release?" request. The User-Agent is
+ * not decoration: GitHub answers 403 to any API request without one, which
+ * on-device reads as a generic network failure. Sending ours explicitly
+ * keeps the check working regardless of native-stack header defaults.
+ */
+export function latestReleaseRequestHeaders(): Record<string, string> {
+  return {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': APK_UPDATE_USER_AGENT,
+  };
+}
+
+/**
  * The only host an APK may be downloaded from: this repository's own release
  * assets. `parseRelease` rejects anything that does not start with this, so a
  * tampered or foreign manifest can never redirect the downloader.

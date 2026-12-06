@@ -27,6 +27,7 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import {
   UPDATE_CONFIG,
   latestReleaseApiUrl,
+  latestReleaseRequestHeaders,
   trustedDownloadUrlPrefix,
 } from './apkUpdateConfig';
 import {
@@ -102,9 +103,7 @@ export function fetchLatestRelease(): Promise<ApkRelease> {
       let response: Response;
       try {
         response = await fetch(latestReleaseApiUrl(), {
-          headers: {
-            Accept: 'application/vnd.github+json',
-          },
+          headers: latestReleaseRequestHeaders(),
           signal: controller.signal,
         });
       } finally {
