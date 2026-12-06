@@ -15,6 +15,96 @@ export function routeTypeLabel(type: RouteType): string {
   return 'Point-to-Point';
 }
 
+/** The composed stop name's first half — the title every coverage row prints. */
+export function coverageTitle(name: string): string {
+  const i = name.indexOf(',');
+  return i === -1 ? name.trim() : name.slice(0, i).trim();
+}
+
+/** The row's second line: source municipality, primary KM, and post count. */
+export function coveragePlaceValue(
+  place: TerminalRowRecord,
+  municipalityName: string,
+  postCount: number,
+  formatKm: (milliKm: number) => string,
+): string {
+  const muni =
+    municipalityName ||
+    (place.name.includes(',') ? place.name.slice(place.name.indexOf(',') + 1).trim() : '') ||
+    place.name.trim() ||
+    'Not linked';
+  return `${muni} · ${formatKm(place.km_marker)} · ${postCount} KM ${postCount === 1 ? 'post' : 'posts'}`;
+}
+
+/** The route row's second line: type, endpoints, and covered-stop count. */
+export function coverageRouteValue(
+  route: RouteCoverageRowRecord,
+  originName: string,
+  destinationName: string,
+  stopCount: number,
+): string {
+  return `${routeTypeLabel(route.route_type)} · ${originName} → ${destinationName} · ${stopCount} ${stopCount === 1 ? 'stop' : 'stops'}`;
+}
+
+/** What the strip's two facts say in the chrome, on every tab. */
+export function coverageChromeSubtitle(placeCount: number, routeCount: number): string {
+  return `${placeCount} ${placeCount === 1 ? 'place' : 'places'} · ${routeCount} ${routeCount === 1 ? 'route' : 'routes'}`;
+}
+
+/** The add pill's announcement, pluralised from the collection's own size. */
+export function coverageCountAnnouncement(
+  shown: number,
+  total: number,
+  noun: 'place' | 'route coverage',
+): string {
+  const many = noun === 'place' ? 'places' : 'route coverages';
+  return `${shown} of ${total} ${total === 1 ? noun : many} shown`;
+}
+
+export type CoverageEmptyState = {
+  kind: 'query' | 'filtered' | 'empty';
+  title: string;
+  body: string;
+  action: 'clearQuery' | 'clearFilter' | null;
+  actionLabel: string | null;
+};
+
+/** Three causes, three shapes — the same order as the sibling registries. */
+export function coverageEmptyState(input: {
+  hasQuery: boolean;
+  status: 'ALL' | 'ACTIVE' | 'INACTIVE';
+  noun: 'places' | 'routes';
+}): CoverageEmptyState {
+  if (input.hasQuery) {
+    return {
+      kind: 'query',
+      title: 'NO MATCH',
+      body: `No ${input.noun} match that search.`,
+      action: 'clearQuery',
+      actionLabel: 'Clear the search',
+    };
+  }
+  if (input.status !== 'ALL') {
+    return {
+      kind: 'filtered',
+      title: 'FILTERED OUT',
+      body: `No ${input.noun} are ${input.status}. They are still saved.`,
+      action: 'clearFilter',
+      actionLabel: 'Clear the filter',
+    };
+  }
+  return {
+    kind: 'empty',
+    title: 'NOTHING HERE YET',
+    body:
+      input.noun === 'places'
+        ? 'Add a place, then register its KM posts.'
+        : 'Add a route coverage to group the places a trip serves.',
+    action: null,
+    actionLabel: null,
+  };
+}
+
 export function placesForTerminal(
   places: TerminalRowRecord[],
   terminalId: number | null,
