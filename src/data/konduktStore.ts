@@ -67,8 +67,6 @@ export type KonduktSnapshot = {
   tickets: Ticket[];
   /** Loading is its own state: zeros before the first read are a lie. */
   status: 'loading' | 'ready' | 'error';
-  /** Dev-only diagnostic for a failed read; never shown in a release build. */
-  errorMessage?: string;
 };
 
 /** Derived, never stored — a ticket's total is a fact about the ticket. */
@@ -193,22 +191,12 @@ export function useKondukt(): KonduktSnapshot {
         .then(({ trips, tickets }) => {
           if (!cancelled) setSnapshot({ trips, tickets, status: 'ready' });
         })
-        .catch((error: unknown) => {
+        .catch(() => {
           // First read failed: nothing to keep, say so. Later failures fall
           // through here too but keep the previous trips/tickets below.
-          console.error('[kondukt] dashboard read failed', error);
           if (!cancelled) {
             setSnapshot((previous) =>
-              previous.status === 'ready'
-                ? previous
-                : {
-                    ...previous,
-                    status: 'error',
-                    errorMessage:
-                      typeof __DEV__ === 'boolean' && __DEV__ && error instanceof Error
-                        ? error.message
-                        : undefined,
-                  },
+              previous.status === 'ready' ? previous : { ...previous, status: 'error' },
             );
           }
         });

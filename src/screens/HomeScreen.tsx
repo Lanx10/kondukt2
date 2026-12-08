@@ -22,7 +22,7 @@ import * as _TicketDetailScreen from './TicketDetailScreen';
 import * as _FareSettingsScreen from './FareSettingsScreen';
 import * as _TerminalConfigScreen from './TerminalConfigScreen';
 import * as _TerminalEditorScreen from './TerminalEditorScreen';
-import * as _CoverageConfigScreen from './CoverageConfigScreen';
+import * as _BarangayConfigScreen from './BarangayConfigScreen';
 import * as _BarangayEditor from './BarangayEditor';
 import * as _MunicipalityEditor from './MunicipalityEditor';
 import * as _SettingsScreen from './SettingsScreen';
@@ -100,8 +100,8 @@ import * as _reactJsxRuntime from 'react/jsx-runtime';
    },
    barangay: {
      key: 'barangay',
-     title: 'Terminal & Route Coverage',
-     subtitle: 'Terminals, places and KM posts, and route coverages',
+     title: 'Barangay Configuration',
+     subtitle: 'Manage barangays and KM markers',
      icon: 'barangay'
    }
  };
@@ -148,7 +148,7 @@ type SectionKey = keyof typeof SECTIONS | OpenRoute;
    // mode; the id is set by the Barangay Configuration screen's add/edit
    // actions, exactly like the terminal editor's.
    let [barangayEditorId, setBarangayEditorId] = _react.useState<number | null>(null);
-   let [municipalityEditorId] = _react.useState<number | null>(null);
+   let [municipalityEditorId, setMunicipalityEditorId] = _react.useState<number | null>(null);
    // The one-shot trip-ended signal: set by Current Trip, shown once by
    // History, cleared when History closes so it can never replay.
    let [tripEndedMessage, setTripEndedMessage] = _react.useState<string | null>(null);
@@ -304,7 +304,7 @@ type SectionKey = keyof typeof SECTIONS | OpenRoute;
          state: "error",
          eyebrow: "RECORDS UNAVAILABLE",
          title: "Could not read the saved records",
-         body: snapshot.errorMessage ? String(snapshot.errorMessage) : "Nothing was lost. The trip and ticket records are still on this device, and reading them again is safe.",
+         body: "Nothing was lost. The trip and ticket records are still on this device, and reading them again is safe.",
          actions: [{
            label: 'Read records again',
            onPress: () => setOpen(null)
@@ -740,11 +740,15 @@ type SectionKey = keyof typeof SECTIONS | OpenRoute;
    // needs no editor to read, search, filter, or deactivate; add and edit are
    // the only affordances that do, and they are the two placeholders below.
    if (open === 'barangay') {
-     return /*#__PURE__*/(0, _reactJsxRuntime.jsx)(_CoverageConfigScreen.CoverageConfigScreen, {
+     return /*#__PURE__*/(0, _reactJsxRuntime.jsx)(_BarangayConfigScreen.BarangayConfigScreen, {
        onBack: () => setOpen('settings'),
        onOpenBarangayEditor: (barangayId: any) => {
          setBarangayEditorId(barangayId);
          setOpen('barangayEditor');
+       },
+       onOpenMunicipalityEditor: (municipalityId: any) => {
+         setMunicipalityEditorId(municipalityId);
+         setOpen('municipalityEditor');
        }
      });
    }

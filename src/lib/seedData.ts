@@ -261,9 +261,6 @@ export function buildSeed(now: number): SeedData {
       distance_km_milli: distance,
       status: spec.endedAt ? 'COMPLETED' : 'ACTIVE',
       uses_sctex: spec.usesExpressWay ? 1 : 0,
-      route_coverage_id: null,
-      route_name_snapshot: null,
-      route_type_snapshot: null,
     });
 
     for (const boarding of spec.boardings) {

@@ -237,11 +237,11 @@ assert.ok(
   `municipality duplicate refused: ${JSON.stringify(againstDeviceMessages)}`,
 );
 assert.ok(
-  againstDeviceMessages.includes('A place at 232.4 KM is already registered in Olongapo City.'),
-  `barangay KM duplicate refused: ${JSON.stringify(againstDeviceMessages)}`,
+  againstDeviceMessages.includes(duplicateBarangayError('Santa Cruz', 'Olongapo City')),
+  `barangay duplicate refused: ${JSON.stringify(againstDeviceMessages)}`,
 );
 assert.ok(
-  againstDeviceMessages.includes('A place at 240 KM is already registered in Subic.'),
+  againstDeviceMessages.includes(duplicateBarangayError('Sto. Niño', 'Subic')),
   'a deactivated municipality is still a duplicate owner',
 );
 

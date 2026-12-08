@@ -38,40 +38,6 @@ export type TerminalRowRecord = {
   municipality_id: number | null;
   /** The registry this stop was filed under — see `TerminalKind`. */
   kind: TerminalKind;
-  /** Owning terminal for a place (BARANGAY) row; null = Unassigned. */
-  parent_terminal_id?: number | null;
-};
-
-export type PlaceKmPostRowRecord = {
-  id: number;
-  place_id: number;
-  label: string;
-  km_marker: number;
-  is_active: number;
-  is_primary: number;
-};
-
-export type RouteType = 'INNER_CITIES' | 'EXPRESS' | 'POINT_TO_POINT';
-
-export type RouteCoverageRowRecord = {
-  id: number;
-  name: string;
-  route_type: RouteType;
-  origin_terminal_id: number;
-  destination_terminal_id: number;
-  is_active: number;
-};
-
-export type RouteCoveragePlaceRowRecord = {
-  route_coverage_id: number;
-  place_id: number;
-  sort_order: number;
-};
-
-export type RouteCoverageKmPostRowRecord = {
-  route_coverage_id: number;
-  km_post_id: number;
-  sort_order: number;
 };
 
 /**
@@ -103,10 +69,6 @@ export type TripRowRecord = {
   status: TripStatusRecord;
   /** 1 when the trip runs on the express way, 0 on the ordinary road. */
   uses_sctex: number;
-  /** Named route coverage adopted at trip start; null = none (all legacy trips). */
-  route_coverage_id?: number | null;
-  route_name_snapshot?: string | null;
-  route_type_snapshot?: string | null;
 };
 
 export type TicketRowRecord = {

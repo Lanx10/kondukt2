@@ -22,8 +22,6 @@ export type HomeActiveTrip = {
 
 export type HomeSnapshot = {
   status: 'loading' | 'ready' | 'error';
-  /** Dev-only reason a read failed, shown on the error hero for diagnosis. */
-  errorMessage?: string;
   today: HistorySummary;
   yesterdayEarnings: number;
   totals: HistoryTotals;
@@ -59,7 +57,6 @@ const ZERO_TOTALS: HistoryTotals = {
 export function useHomeSnapshot(): HomeSnapshot {
   const now = useNow();
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined);
   const [today, setToday] = useState<HistorySummary>(ZERO_SUMMARY);
   const [yesterdayEarnings, setYesterdayEarnings] = useState(0);
   const [totals, setTotals] = useState<HistoryTotals>(ZERO_TOTALS);
@@ -99,15 +96,8 @@ export function useHomeSnapshot(): HomeSnapshot {
           );
           setStatus('ready');
         })
-        .catch((error: unknown) => {
-          if (cancelled) return;
-          console.error('[home] read failed', error);
-          setErrorMessage(
-            typeof __DEV__ === 'boolean' && __DEV__ && error instanceof Error
-              ? error.message
-              : undefined,
-          );
-          setStatus('error');
+        .catch(() => {
+          if (!cancelled) setStatus('error');
         });
 
     run();
@@ -120,7 +110,6 @@ export function useHomeSnapshot(): HomeSnapshot {
 
   return {
     status,
-    errorMessage,
     today,
     yesterdayEarnings,
     totals,

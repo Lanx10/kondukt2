@@ -38,6 +38,7 @@ import {
   buildTerminalWrite,
   commitTerminalEditorField,
   initialTerminalEditorUiState,
+  municipalityDisplayLabel,
   validateBarangayEditorFields,
   type TerminalEditorUiState,
 } from '../lib/terminalEditorState';
@@ -56,7 +57,6 @@ export type BarangayEditorProps = {
 type EditorState = TerminalEditorUiState & {
   municipalityId: number | null;
   muniError: string | null;
-  parentTerminalId: number | null;
 };
 
 const SUBTITLE = 'Registers a stop and its KM marker';
@@ -94,7 +94,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
 
   // The mode derives from the param, never from state: a route reuse cannot
   // show one terminal's form under the create title.
-  const title = id === null ? 'Add Place' : 'Edit Place';
+  const title = id === null ? 'Add Barangay' : 'Edit Barangay';
 
   const [state, setState] = useState<EditorState>(() => ({
     ...initialTerminalEditorUiState(id === null ? 'create' : 'edit'),
@@ -103,7 +103,6 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
     isLoading: true,
     municipalityId: null,
     muniError: null,
-    parentTerminalId: null,
   }));
   // The two tables this screen reads for real: the picker lists the active
   // municipalities, the duplicate check and the hint read every terminal.
@@ -112,8 +111,6 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [parentTerminals, setParentTerminals] = useState<TerminalRowRecord[] | null>(null);
-  const [parentSheetOpen, setParentSheetOpen] = useState(false);
   const [focusedField, setFocusedField] = useState<'name' | 'km' | null>(null);
 
   // The loaded record — the source of the preserved columns on save (id,
@@ -142,14 +139,12 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
       // (the duplicate check, the counts, the KM context) wants THIS registry.
       fetchAllTerminals('BARANGAY'),
       fetchAllMunicipalities(),
-      fetchAllTerminals('TERMINAL'),
       id === null ? Promise.resolve(null) : fetchTerminalById(id),
     ])
-      .then(([terminalRows, municipalityRows, parentRows, record]) => {
+      .then(([terminalRows, municipalityRows, record]) => {
         if (cancelled) return;
         setTerminals(terminalRows);
         setMunicipalities(municipalityRows);
-        setParentTerminals(parentRows);
         if (id !== null) {
           // A missing terminal is an error, not a create fallback.
           if (record === null) {
@@ -170,7 +165,6 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
             name: fields.name,
             municipalityId: fields.municipalityId,
             km: fields.km,
-            parentTerminalId: record.parent_terminal_id ?? null,
           }));
           return;
         }
@@ -214,11 +208,6 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
     setSheetOpen(false);
   }, []);
 
-  const pickParentTerminal = useCallback((parentTerminalId: number | null) => {
-    setState((current) => ({ ...current, parentTerminalId, saveError: null }));
-    setParentSheetOpen(false);
-  }, []);
-
   const onSave = useCallback(() => {
     if (savingRef.current) return; // guard a second save in flight
     if (municipalities === null || terminals === null) return; // nothing to validate against
@@ -228,15 +217,14 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
     // offers is deactivated elsewhere, and a record that lands on it is one
     // the registry immediately refuses to count.
     const validation = validateBarangayEditorFields(
-      { name: state.name, municipalityId: state.municipalityId, km: state.km, parentTerminalId: state.parentTerminalId },
+      { name: state.name, municipalityId: state.municipalityId, km: state.km },
       {
         municipalities,
         terminals,
         editingId: id,
-        // Places no longer need a municipality or a terminal to exist;
-        // routes cover places directly. Existing links stay intact on edit.
-        requireActiveMunicipality: false,
-        allowMissingMunicipality: true,
+        requireActiveMunicipality: id === null,
+        // Edit keeps a row that loads unlinked (the seed's Subic) unlinked.
+        allowMissingMunicipality: id !== null,
       },
     );
     if (
@@ -268,7 +256,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
       loaded,
     );
     const write = {
-      ...buildTerminalWrite(loaded, composed, validation.kmStored, state.municipalityId, state.parentTerminalId),
+      ...buildTerminalWrite(loaded, composed, validation.kmStored, state.municipalityId),
       // Files the record under this module, so it lists under Barangay
       // Configuration and not in the terminal registry.
       kind: 'BARANGAY' as const,
@@ -302,6 +290,23 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
     });
   }, [state, municipalities, terminals, loaded, id, onBack]);
 
+  const chosenMunicipality = useMemo(
+    () =>
+      state.municipalityId === null || municipalities === null
+        ? null
+        : (municipalities.find((row) => row.id === state.municipalityId) ?? null),
+    [state.municipalityId, municipalities],
+  );
+
+  const muniValue = chosenMunicipality === null
+    ? 'Choose a municipality'
+    : municipalityDisplayLabel(chosenMunicipality);
+  // The control reads its own value and its affordance back, so the visible
+  // value being plain text costs the reader nothing.
+  const muniLabel =
+    chosenMunicipality === null
+      ? 'Municipality. Choose a municipality.'
+      : `Municipality. ${muniValue}. Change it.`;
 
   const options = useMemo(
     () =>
@@ -410,7 +415,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
                     <Icon name="barangay" size={18} color={theme.accent.tertiary.onContainer} />
                   </View>
                   <View style={styles.fieldBody}>
-                    <Text style={styles.fieldLabel}>Place</Text>
+                    <Text style={styles.fieldLabel}>Barangay</Text>
                     <TextInput
                       ref={nameRef}
                       testID="ab-name"
@@ -426,7 +431,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
                       editable={!state.isSaving}
                       onFocus={() => setFocusedField('name')}
                       onBlur={() => setFocusedField(null)}
-                      accessibilityLabel={`Place name${state.nameError !== null ? ', invalid' : ''}`}
+                      accessibilityLabel={`Barangay name${state.nameError !== null ? ', invalid' : ''}`}
                       style={styles.fieldInput}
                     />
                   </View>
@@ -434,6 +439,47 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
                 {state.nameError !== null ? (
                   <Text style={styles.errorText} accessibilityLiveRegion="polite">
                     {state.nameError}
+                  </Text>
+                ) : null}
+              </View>
+
+              {/* Not a select, not a text field: a foreign key a typo would
+                  corrupt, so it opens the sheet — and its expanded state is
+                  the same render as the sheet's, by construction. */}
+              <View style={styles.fieldWrap}>
+                <Pressable
+                  testID="ab-muni-btn"
+                  onPress={() => setSheetOpen(true)}
+                  disabled={state.isSaving}
+                  accessibilityRole="button"
+                  accessibilityLabel={muniLabel}
+                  accessibilityState={{ expanded: sheetOpen, disabled: state.isSaving }}
+                  style={({ pressed }) => [
+                    styles.field,
+                    state.muniError !== null && styles.fieldInvalid,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View style={styles.fieldIcon}>
+                    <Icon name="pin" size={18} color={theme.accent.tertiary.onContainer} />
+                  </View>
+                  <View style={styles.fieldBody}>
+                    <Text style={styles.fieldLabel}>Municipality</Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.fieldValue,
+                        chosenMunicipality === null && styles.fieldValueEmpty,
+                      ]}
+                    >
+                      {muniValue}
+                    </Text>
+                  </View>
+                  <Icon name="chevronDown" size={18} color={theme.palette.onSurfaceVariant} />
+                </Pressable>
+                {state.muniError !== null ? (
+                  <Text style={styles.errorText} accessibilityLiveRegion="polite">
+                    {state.muniError}
                   </Text>
                 ) : null}
               </View>
@@ -500,7 +546,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
                 pressed && !state.isSaving && styles.pressed,
               ]}
             >
-              <Text style={styles.saveLabel}>SAVE PLACE</Text>
+              <Text style={styles.saveLabel}>SAVE BARANGAY</Text>
             </Pressable>
           </GlassCard>
 
@@ -543,7 +589,7 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
         titleMinHeight={56}
         onBack={onBack}
         insets={insets}
-        backLabel="Back to route coverage"
+        backLabel="Back to barangay configuration"
         testID="ab-chrome"
         backTestID="ab-back"
       >
@@ -624,51 +670,6 @@ export function BarangayEditor({ id, onBack }: BarangayEditorProps) {
                     size={18}
                     color={current ? theme.palette.onPrimaryContainer : theme.palette.onSurfaceVariant}
                   />
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </Sheet>
-      ) : null}
-
-      {parentSheetOpen ? (
-        <Sheet
-          kind="parent-terminal"
-          title="Terminal"
-          subtitle="Which terminal this place belongs to (optional)"
-          onClose={() => setParentSheetOpen(false)}
-          closeTestID="ab-parent-close"
-          fill
-        >
-          <ScrollView style={styles.pickScroll} showsVerticalScrollIndicator={false} contentContainerStyle={styles.pickList}>
-            <Pressable
-              testID="ab-parent-none"
-              onPress={() => pickParentTerminal(null)}
-              accessibilityRole="button"
-              accessibilityLabel={state.parentTerminalId === null ? 'Unassigned, currently applied' : 'Unassigned'}
-              accessibilityState={{ selected: state.parentTerminalId === null }}
-              style={({ pressed }) => [styles.pickRow, state.parentTerminalId === null && styles.pickRowCurrent, pressed && styles.pressed]}
-            >
-              <View style={styles.pickBody}>
-                <Text numberOfLines={1} style={[styles.pickName, state.parentTerminalId === null && styles.pickNameCurrent]}>Unassigned</Text>
-              </View>
-            </Pressable>
-            {(parentTerminals ?? []).map((row) => {
-              const current = row.id === state.parentTerminalId;
-              return (
-                <Pressable
-                  key={row.id}
-                  testID={`ab-parent-${row.id}`}
-                  onPress={() => pickParentTerminal(row.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={current ? `${row.name}, currently applied` : row.name}
-                  accessibilityState={{ selected: current }}
-                  style={({ pressed }) => [styles.pickRow, current && styles.pickRowCurrent, pressed && styles.pressed]}
-                >
-                  <View style={styles.pickBody}>
-                    <Text numberOfLines={1} style={[styles.pickName, current && styles.pickNameCurrent]}>{row.name}</Text>
-                  </View>
-                  <Icon name="check" size={18} color={current ? theme.palette.onPrimaryContainer : theme.palette.onSurfaceVariant} />
                 </Pressable>
               );
             })}

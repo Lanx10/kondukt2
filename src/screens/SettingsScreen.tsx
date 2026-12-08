@@ -91,9 +91,9 @@ export function SettingsScreen({
     {
       key: 'barangay',
       icon: 'barangay',
-      title: 'Terminal & Route Coverage',
+      title: 'Barangay Configuration',
       description:
-        'Terminals, places and KM posts, and route coverages.',
+        'Add, edit, or manage barangays, municipalities, and their registered KM markers.',
       accentKey: 'primary',
       onPress: onOpenBarangay,
     },

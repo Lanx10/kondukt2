@@ -232,8 +232,6 @@ export type TerminalWrite = {
    * null a link it does not show.
    */
   municipality_id?: number | null;
-  /** Owning terminal; present only when caller knows it (Barangay Editor). */
-  parent_terminal_id?: number | null;
 };
 
 /**
@@ -252,7 +250,6 @@ export function buildTerminalWrite(
   name: string,
   kmStored: number,
   municipalityId?: number | null,
-  parentTerminalId?: number | null,
 ): TerminalWrite {
   const base: TerminalWrite =
     loaded === null
@@ -264,7 +261,6 @@ export function buildTerminalWrite(
           is_active: loaded.is_active === 1 ? 1 : 0,
         };
   if (municipalityId !== undefined) base.municipality_id = municipalityId;
-  if (parentTerminalId !== undefined) base.parent_terminal_id = parentTerminalId;
   return base;
 }
 
@@ -314,22 +310,10 @@ export function duplicateBarangayError(name: string, municipalityName: string): 
   return `${name} is already registered in ${municipalityName}.`;
 }
 
-/** Owner Q4 sentence: same KM in same scope is refused; same name is fine. */
-export function duplicateKmError(kmStored: number, municipalityName: string | null, terminalName: string | null): string {
-  const kmText = formatScaled(kmStored, SCALE_KM);
-  const where = [
-    municipalityName ? `in ${municipalityName}` : '',
-    terminalName ? `under ${terminalName}` : '',
-  ].filter(Boolean).join(' ');
-  return where === '' ? `A place at ${kmText} KM is already registered.` : `A place at ${kmText} KM is already registered ${where}.`;
-}
-
 export type BarangayEditorFields = {
   name: string;
   municipalityId: number | null;
   km: string;
-  /** Owning terminal (owner Q4 scope). Absent = Unassigned (null). */
-  parentTerminalId?: number | null;
 };
 
 export type BarangayEditorValidation = {
@@ -385,23 +369,18 @@ export function validateBarangayEditorFields(
 
   const { kmError, kmStored } = convertKmField(fields.km);
 
-  // Owner Q4 duplicate: same KM within (kind=BARANGAY pool, parent,
-  // municipality) is refused; same name at a different KM is allowed. Counts
-  // deactivated rows too — a stop that exists still owns its KM in scope.
-  if (kmStored !== null && (municipality !== null || fields.municipalityId === null)) {
+  // The duplicate: same municipality link, same barangay part of the stored
+  // name, case-insensitive — and it counts a deactivated row, because a stop
+  // that exists but is inactive still owns its name.
+  if (nameError === null && municipality !== null) {
     const editingId = context.editingId ?? null;
-    const parentId = fields.parentTerminalId ?? null;
     const duplicate = context.terminals.some(
       (row) =>
         (editingId === null || row.id !== editingId) &&
-        row.km_marker === kmStored &&
-        (row.municipality_id ?? null) === (fields.municipalityId ?? null) &&
-        ((row as { parent_terminal_id?: number | null }).parent_terminal_id ?? null) === parentId,
+        row.municipality_id === fields.municipalityId &&
+        barangayNameOf(row.name).toLowerCase() === name.toLowerCase(),
     );
-    if (duplicate) {
-      const parentRow = parentId === null ? null : context.terminals.find((r) => r.id === parentId) ?? null;
-      nameError = duplicateKmError(kmStored, municipality?.name ?? null, parentRow?.name ?? null);
-    }
+    if (duplicate) nameError = duplicateBarangayError(name, municipality.name);
   }
 
   return { nameError, muniError, kmError, kmStored };
@@ -487,7 +466,7 @@ export function barangayEditorHint(
   },
 ): string {
   if (fields.municipalityId === null) {
-    return 'Registered KM is used for pricing. Add KM posts for intermediate stops.';
+    return 'Choose a municipality to see the KM markers registered in it.';
   }
   const municipality =
     context.municipalities.find((row) => row.id === fields.municipalityId) ?? null;
@@ -579,13 +558,12 @@ export function barangayEditorMunicipalityOptions(
  */
 export function barangayEditorFieldsFromRecord(
   record: TerminalRowRecord | null,
-): { name: string; municipalityId: number | null; km: string; parentTerminalId: number | null } | null {
+): { name: string; municipalityId: number | null; km: string } | null {
   if (record === null) return null;
   const base = terminalEditorFieldsFromRecord(record);
   return {
     name: barangayNameOf(record.name),
     municipalityId: record.municipality_id,
     km: base === null ? '' : base.km,
-    parentTerminalId: record.parent_terminal_id ?? null,
   };
 }

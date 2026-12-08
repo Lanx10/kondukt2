@@ -374,33 +374,32 @@ check(
   },
 );
 
-// Owner Q4: same name allowed, same KM in scope not allowed.
 check(
-  'same name, different KM passes',
-  validateBarangayEditorFields(fields('Poblacion', 1, '999.9'), bctx).nameError,
-  null,
+  'a duplicate names both halves',
+  validateBarangayEditorFields(fields('Poblacion', 1, '1'), bctx).nameError,
+  duplicateBarangayError('Poblacion', 'Masinloc'),
 );
 check(
-  'same KM in same municipality is refused, whatever the name',
-  validateBarangayEditorFields(fields('Anything Else', 1, '41.2'), bctx).nameError,
-  'A place at 41.2 KM is already registered in Masinloc.',
+  'the duplicate is case-insensitive',
+  validateBarangayEditorFields(fields('poblacion', 1, '1'), bctx).nameError,
+  duplicateBarangayError('poblacion', 'Masinloc'),
 );
 check(
-  'a deactivated row still owns its KM in scope',
-  validateBarangayEditorFields(fields('Anything', 18, '331'), bctx).nameError?.startsWith('A place at 331 KM'),
-  true,
+  'a deactivated row still refuses its name',
+  validateBarangayEditorFields(fields('Poblacion', 18, '1'), bctx).nameError,
+  duplicateBarangayError('Poblacion', 'Balanga'),
 );
 check(
-  'edit does not duplicate against itself at its own KM',
-  validateBarangayEditorFields(fields('Poblacion', 1, '41.2'), {
+  'edit does not duplicate against itself',
+  validateBarangayEditorFields(fields('Poblacion', 1, '1'), {
     ...bctx,
     editingId: 1,
   }).nameError,
   null,
 );
 check(
-  'same KM in another municipality+parent scope passes',
-  validateBarangayEditorFields({ name: 'Barangay 1', municipalityId: 1, km: '231', parentTerminalId: 99 }, bctx).nameError,
+  'the same name in another municipality is not a duplicate',
+  validateBarangayEditorFields(fields('Barangay 1', 1, '1'), bctx).nameError,
   null,
 );
 
@@ -439,7 +438,7 @@ check(
     ...rec(1, 'Santa Cruz, Olongapo', 228_000, 1),
     municipality_id: 1,
   }),
-  { name: 'Santa Cruz', municipalityId: 1, km: '228', parentTerminalId: null },
+  { name: 'Santa Cruz', municipalityId: 1, km: '228' },
 );
 check('no record means no prefill', barangayEditorFieldsFromRecord(null), null);
 
@@ -447,7 +446,7 @@ const hintCtx = { municipalities: bMunis, terminals: bTerminals };
 check(
   'before a municipality it asks for one',
   barangayEditorHint(fields('Bagong', null, '233.8'), hintCtx),
-  'Registered KM is used for pricing. Add KM posts for intermediate stops.',
+  'Choose a municipality to see the KM markers registered in it.',
 );
 check(
   'with no name it shows the destination, and an empty municipality says so',
